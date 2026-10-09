@@ -131,6 +131,13 @@ the server until something asks for them.
   entirely.
 - **Custom Text Message** puts a line of your own text on a pane in the arena,
   with a tick for whether players see it or only you.
+- **Custom Image** hangs a picture in a frame. The picture is not inside the
+  map: it is its own entry in the mod.io library, tagged as a map-object image,
+  and the map points at it by id — exactly how the game does it. **Choose…** in
+  the inspector browses every public image, lists your own, takes an id, or
+  uploads a new PNG or JPEG under your mod.io account the way the game uploads
+  one. The frame shows the real picture, whole and in proportion. In the game,
+  custom images are a feature of Spatial Ops business (manager) accounts.
 - **Weapon spawners** are drawn holding the weapon they would produce, at the
   height and the angle the game holds it — across the crate rather than along
   it. A spawner offering several shows the longest, since that is the one whose

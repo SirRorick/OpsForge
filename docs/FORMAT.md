@@ -343,7 +343,7 @@ rather than being flattened to the only value the library has ever shown.
 
 ### Subtypes
 
-Four `$type` values carry extra fields, written **between `$type` and
+Five `$type` values carry extra fields, written **between `$type` and
 `type`**. Key order is part of the format: get it wrong and an untouched map
 stops re-exporting byte for byte.
 
@@ -353,6 +353,7 @@ stops re-exporting byte for byte.
 | `DamageBox` | `style` | `Red` (`DamageBox`), `Blue` (`DamageBoxTeam1`), `Orange` (`DamageBoxTeam2`) |
 | `EnemySpawnPoint` | `enemyTypes`, `behaviour` | `All`; `Default`, `Aggresive` *(sic)*, `Stationary` |
 | `CustomMessage` | `content`, `showInGame` | any string; `true` / `false` |
+| `CustomImage` | `modId` | a mod.io mod id as a bare integer; `0` for none |
 
 `behaviour` really is spelled `Aggresive` in the files. It is written back
 exactly as it came.
@@ -383,6 +384,37 @@ The list of values above is what has been observed, not necessarily the whole
 enum, so the parser collects **any** key that is not one of the five base keys
 and writes it back in place. A field added by a future game update survives a
 round trip without this module knowing it exists.
+
+### `CustomImage`
+
+A picture in a frame. **The picture is not in the map file**: it is a mod of its
+own in the mod.io library, tagged `ImageObject` ("Map Objects - Images"), and
+the object carries only that mod's id —
+`{"$type":"CustomImage","modId":5931043,"type":"CustomImage",…}`, with `0` for a
+frame nothing has been chosen for. No map in the library declares its images
+as mod.io dependencies; the id is the only link.
+
+Read off all 354 the game had uploaded by 2026-10-08, an image mod is always
+the same shape: summary `Image for map object.`, the image itself as the logo
+at its own size, a modfile zip holding the one PNG or JPEG under its own file
+name, the one tag, visible, no metadata blob. Every one is at least 512 × 288,
+mod.io's minimum for a logo.
+
+Any public image works in any map: all 146 placed images in the library were
+uploaded by a different account from the map that shows them, which looks like
+venues uploading from one account and building maps from another. In the game,
+custom images are a feature of business (manager) accounts.
+
+The prefab, `CustomImage.glb`, is a frame of four 0.064 m bars round a one
+metre square, 0.057 m deep, backed at the far face, origin at its centre, with
+an image-picker canvas that signs in to mod.io. Like the message pane it is
+stretched in X and Y only — every one of the 194 placed in the library is
+scale 1 in Z.
+
+**How the game fits a picture into its frame is not confirmed.** The editor
+draws it whole and in proportion. Frames rarely share their picture's shape —
+60 stretched to 2:1 show near-square images, 24 square ones show 16:9 — and a
+game that stretched the picture to fill would have squashed every one.
 
 ### `enemyTypes`
 

@@ -142,7 +142,7 @@ const vec = (v) => ({ x: r3(v.x), y: r3(v.y), z: r3(v.z) });
 /** Whether an entry is a one-metre unit mesh, so its scale reads as metres. */
 function isUnitMesh(def) {
   return def.category === 'Shapes' || def.pack === BOUNDARY_PACK || /Tunnel$/.test(def.type)
-    || def.objectType === 'DamageBox' || def.type === 'CustomMessage';
+    || def.objectType === 'DamageBox' || def.type === 'CustomMessage' || def.type === 'CustomImage';
 }
 
 function catalogEntries({ includeHidden = false } = {}) {
@@ -243,6 +243,7 @@ export function aiIndex() {
       content: { max_length: MAX_TEXT },
       showInGame: { values: [true, false] },
       style: { values: ["the damage box key's own colour", DAMAGE_STYLE_INVISIBLE] },
+      modId: { type: 'integer', minimum: 0, note: 'mod.io id of an image; 0 for an empty frame' },
     },
     modes: MODES.map(describeMode),
   };
@@ -343,6 +344,10 @@ export function aiIndexText() {
     `- EnemySpawnPoint.enemyTypes: "${ENEMY_ANY}" or a list of ${ENEMY_TYPES.join(', ')}.`,
     `- EnemySpawnPoint.behaviour: one of ${ENEMY_BEHAVIOURS.join(', ')} (the game spells it "Aggresive").`,
     `- CustomMessage.content: the sign's text, up to ${MAX_TEXT} characters. CustomMessage.showInGame: true or false.`,
+    '- CustomImage.modId: the mod.io id of an image uploaded as a map object (tag ImageObject), or 0 for an empty',
+    '  frame. You cannot upload or search for images: use an id the person gives you, or leave 0 and tell them',
+    '  to pick one in the inspector. The frame is 1 m square, stretched in x and y only; custom images show in',
+    '  the game on business (manager) accounts.',
     '- A damage box\'s team is its key (DamageBox, DamageBoxTeam1, DamageBoxTeam2), not a prop. Its style is',
     `  that key's own colour, or "${DAMAGE_STYLE_INVISIBLE}" for a box that still does damage but is not drawn in game.`,
     '',
@@ -386,7 +391,7 @@ const XYZ = (desc) => ({
 
 const PROPS = {
   type: 'object',
-  description: 'Subtype fields. specificWeapon / enemyTypes take "All" or a list; behaviour, content (string) and showInGame (boolean) as the catalog describes.',
+  description: 'Subtype fields. specificWeapon / enemyTypes take "All" or a list; behaviour, content (string), showInGame (boolean) and modId (integer) as the catalog describes.',
   properties: {
     specificWeapon: { description: '"All" or a list of weapon ids', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
     enemyTypes: { description: '"All" or a list of enemy ids', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
@@ -394,6 +399,7 @@ const PROPS = {
     content: { type: 'string', maxLength: MAX_TEXT },
     showInGame: { type: 'boolean' },
     style: { type: 'string', description: `Damage boxes only: the key's own colour, or "${DAMAGE_STYLE_INVISIBLE}" to do damage without being drawn.` },
+    modId: { type: 'integer', minimum: 0, description: 'CustomImage only: the mod.io id of the image, 0 for none' },
   },
 };
 
@@ -695,6 +701,10 @@ function mergeProps(def, current, given, where) {
         // say is that the game should not draw it at all.
         if (def.field && (v === def.props.style || v === DAMAGE_STYLE_INVISIBLE)) { props[k] = v; break; }
         fail(`${where}: style must be "${def.props.style}" (drawn) or "${DAMAGE_STYLE_INVISIBLE}" (does damage, not drawn).`);
+        break;
+      case 'modId':
+        if (!Number.isInteger(v) || v < 0 || v > 2_147_483_647) fail(`${where}: modId must be a mod.io id (a whole number), or 0.`);
+        props[k] = v;
         break;
       default:
         // A prop the entry carries but no one has taught this module about

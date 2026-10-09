@@ -22,7 +22,7 @@
 // library is a bonus, and losing it must never stop a file opening from disk.
 // ---------------------------------------------------------------------------
 
-import { zipRead, zipLooksLikeArchive } from './zip.js';
+import { zipRead, zipLooksLikeArchive, zipWrite } from './zip.js';
 import { readCapped } from './format.js';
 
 const MODIO_GAME_ID = 11054;
@@ -298,13 +298,13 @@ export async function modioMyMods() {
  * on every map the game uploaded and on nothing else, so a map published
  * without it is marked as not-from-the-game whatever its file says.
  */
-export async function modioAddMod({ name, summary, logo, visible = true, tags, metadataBlob } = {}) {
+export async function modioAddMod({ name, summary, logo, logoName = 'logo.jpg', visible = true, tags, metadataBlob } = {}) {
   const token = modioToken();
   if (!token) throw new Error('Sign in to mod.io before publishing.');
   const form = new FormData();
   form.set('name', name);
   if (summary) form.set('summary', summary);
-  form.set('logo', logo, 'logo.jpg');
+  form.set('logo', logo, logoName);
   form.set('visible', visible ? '1' : '0');
   if (metadataBlob) form.set('metadata_blob', metadataBlob);
   for (const tag of tags || []) form.append('tags[]', tag);
@@ -353,4 +353,94 @@ export async function modioAddModfile(id, { zip, version, changelog, active = tr
   if (changelog) form.set('changelog', changelog);
   form.set('active', active ? '1' : '0');
   return modioRequest(`/games/${MODIO_GAME_ID}/mods/${id}/files`, { method: 'POST', token, body: form });
+}
+
+// ---------------------------------------------------------------------------
+// Images for the Custom Image object
+// ---------------------------------------------------------------------------
+// A custom image is not inside the map that shows it. It is a mod of its own,
+// tagged `ImageObject` ("Map Objects - Images"), and the map's CustomImage
+// object carries only its id. Read off all 354 the game had uploaded by
+// 2026-10-08, every one is the same shape, and an upload from here copies it:
+//
+//   summary   "Image for map object."
+//   logo      the image itself, at its own size
+//   modfile   a zip holding the one image under its own file name
+//   tags      ImageObject, and nothing else
+//   visible   1, no metadata blob
+//
+// The logo has mod.io's own limits, so the image does too: PNG or JPEG, at
+// most 8 MB, at least 512 x 288. Every image in the library meets them.
+//
+// **The game shows these on business (manager) accounts.** Whether it shows an
+// image uploaded by an ordinary account, or one uploaded from here, is not
+// known until somebody looks in a headset.
+
+export const IMAGE_OBJECT_TAG = 'ImageObject';
+export const IMAGE_SUMMARY = 'Image for map object.';
+export const IMAGE_MAX_BYTES = 8 * 1048576;
+export const IMAGE_MIN_SIZE = { width: 512, height: 288 };
+export const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg' };
+
+/** Whether a mod is an image rather than a map. */
+export function modioIsImage(mod) {
+  return !!mod?.tags?.some((t) => t?.name === IMAGE_OBJECT_TAG);
+}
+
+/** Public images, newest first, optionally searched by name. Token-free. */
+export async function modioSearchImages(query, offset = 0) {
+  return modioRequest(`/games/${MODIO_GAME_ID}/mods`, {
+    params: { _q: query || undefined, _sort: '-date_added', _limit: 30, _offset: offset, tags: IMAGE_OBJECT_TAG },
+  });
+}
+
+/** The signed-in person's own images, newest first. */
+export async function modioMyImages() {
+  return (await modioMyMods()).filter(modioIsImage)
+    .sort((a, b) => (b.date_added || 0) - (a.date_added || 0));
+}
+
+/**
+ * One image by its mod id, as the scene draws it: `{ id, name, url }`, where
+ * `url` is the full-size picture. `url` is null for a mod that exists and is
+ * not an image, and the whole thing throws for one that does not exist.
+ *
+ * The logo rather than the modfile: it is the same picture for every upload
+ * the game has made, it is served with an open CORS header so WebGL can use
+ * it, and it needs no unzipping. The thumbnails are crops to 16:9 and would
+ * draw the wrong shape.
+ */
+export async function modioImageInfo(id) {
+  const mod = await modioFetchMod(id);
+  return {
+    id: mod.id,
+    name: String(mod.name || ''),
+    url: modioIsImage(mod) ? modioUrlOrNull(mod.logo?.original) : null,
+    thumb: modioUrlOrNull(mod.logo?.thumb_320x180),
+    by: String(mod.submitted_by?.username || ''),
+  };
+}
+
+/**
+ * Publish one image the way the game does, under the signed-in person's own
+ * account, and hand back the new mod. Two requests: the mod with the image as
+ * its logo, then the zip as its file. A failure between the two leaves an
+ * image with no file, which is said so the person can delete it on mod.io.
+ */
+export async function modioUploadImage({ file, name }) {
+  const ext = IMAGE_TYPES[file?.type];
+  if (!ext) throw new Error('Only PNG and JPEG images can be uploaded.');
+  if (file.size > IMAGE_MAX_BYTES) throw new Error('That image is over the 8 MB mod.io allows.');
+  const mod = await modioAddMod({
+    name, summary: IMAGE_SUMMARY, logo: file, logoName: `logo.${ext}`, visible: true, tags: [IMAGE_OBJECT_TAG],
+  });
+  try {
+    const zip = await zipWrite([{ name: file.name || `image.${ext}`, data: new Uint8Array(await file.arrayBuffer()) }]);
+    await modioAddModfile(mod.id, { zip });
+  } catch (err) {
+    err.message = `The image entry ${mod.id} was created on mod.io but its file did not upload (${err.message}). `
+      + 'Delete it on mod.io and try again.';
+    throw err;
+  }
+  return mod;
 }

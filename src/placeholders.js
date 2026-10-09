@@ -1035,6 +1035,21 @@ const builders = {
       box(0.92, 0.88, 1.6, 0, 0.5, 0),
     ]),
 
+  // CustomImage, 1 x 1 x 0.057. Traced from CustomImage.glb: four edge bars
+  // 0.064 m wide (0.037 of bar and 0.028 of lip) the full depth of the frame,
+  // and a backing panel across the far face. The opening is left open at the
+  // near face, where `_refreshImage` hangs the picture.
+  imageFrame: () => {
+    const e = 0.064;
+    return merge([
+      box(1, e, 1, 0, 1 - e / 2, 0),
+      box(1, e, 1, 0, e / 2, 0),
+      box(e, 1 - 2 * e, 1, -0.5 + e / 2, 0.5, 0),
+      box(e, 1 - 2 * e, 1, 0.5 - e / 2, 0.5, 0),
+      box(1 - 2 * e, 1 - 2 * e, 0.12, 0, 0.5, 0.44),
+    ]);
+  },
+
   // DamageBox, 1 x 1 x 1. An open frame on purpose: it marks a volume you have
   // to see into, and the catalog draws it translucent on top of that.
   damageBox: () => {

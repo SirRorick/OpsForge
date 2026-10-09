@@ -56,10 +56,15 @@ import {
   modioToken, modioSaveToken,
   modioForgetToken, modioMineMap, modioRecordMine, modioCachedUsername,
   modioRequestEmailCode, modioExchangeEmailCode, modioUrlOrNull, modioRememberSignIn,
+  modioSearchImages, modioMyImages, modioImageInfo, modioUploadImage,
+  IMAGE_MAX_BYTES, IMAGE_MIN_SIZE, IMAGE_TYPES,
 } from './modio.js';
 
 const $ = (id) => document.getElementById(id);
 const vp = new Viewport($('view'));
+// How a Custom Image's mod id becomes a picture. The scene asks; mod.io lives
+// here. Token-free, like every read of the library.
+vp.imageSource = (id) => modioImageInfo(id);
 
 let map = null;             // everything except mapObjects, which live in the viewport
 let project = null;         // `map` and its venue layers. No layers unless LBE mode put them there
@@ -2258,10 +2263,11 @@ const PROP_LABELS = {
   style: 'Style',
   content: 'Message',
   showInGame: 'Show in game',
+  modId: 'Image',
 };
 
 /** Props with a row of their own; `propRows` leaves these to the builders below. */
-const SPECIAL_PROPS = ['specificWeapon', 'enemyTypes', 'behaviour', 'content', 'showInGame'];
+const SPECIAL_PROPS = ['specificWeapon', 'enemyTypes', 'behaviour', 'content', 'showInGame', 'modId'];
 
 /** Every value the catalog has ever seen for a property, for the datalist. */
 function propSuggestions(key) {
@@ -2392,6 +2398,7 @@ function propRows(mesh) {
       if (key === 'content') return messageRow(props[key]);
       if (key === 'showInGame') return showInGameRow(props[key]);
       if (key === 'style' && mesh.userData.def.field) return damageVisibleRow(props[key]);
+      if (key === 'modId') return imageRow(props[key]);
       const label = PROP_LABELS[key] || key;
       const list = propSuggestions(key);
       const opts = list.map((v) => `<option value="${escapeHtml(v)}">`).join('');
@@ -2492,9 +2499,357 @@ function wireMessageRows(mesh) {
   }
 }
 
+// -- custom images -----------------------------------------------------------
+// The picture in a Custom Image frame is a mod of its own on mod.io, and the
+// map holds only its id. So the row shows which image that id is, and the
+// picker finds one: the newest public images, the person's own, a typed id, or
+// a new upload made exactly the way the game makes one. See the CustomImage
+// entry in packs.js and the image section of modio.js.
+
+const IMAGE_ACCOUNT_NOTE = 'In the game, custom images are a feature of Spatial Ops business (manager) '
+  + 'accounts. The picture is its own public entry in the mod.io library, and the map only points at it.';
+
+/** A mod id as the row and the picker read it: a positive integer, or 0. */
+function imageIdOf(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+function imageRow(value) {
+  const id = imageIdOf(value);
+  return `<div class="field ifield"><span>Image</span>
+    <div class="ipick">
+      <div class="ithumb" id="f-image-thumb"></div>
+      <div class="imeta"><b id="f-image-name">${id ? 'Looking it up…' : 'None chosen'}</b>
+        <small id="f-image-id">${id ? `mod.io ${id}` : 'The frame is empty in game.'}</small></div>
+    </div>
+    <div class="iacts"><button class="btn" id="f-image-choose" type="button">Choose…</button>
+      <button class="btn ghost" id="f-image-clear" type="button"${id ? '' : ' disabled'}>Clear</button></div>
+    <div class="whint">${escapeHtml(IMAGE_ACCOUNT_NOTE)}</div></div>`;
+}
+
+function wireImageRow(mesh) {
+  const choose = $('f-image-choose');
+  if (!choose) return;
+  const id = imageIdOf(mesh.userData.props?.modId);
+  if (id) {
+    modioImageInfo(id).then((info) => {
+      if ($('f-image-choose') !== choose) return; // the panel has moved on
+      $('f-image-name').textContent = info.url ? info.name || `Image ${id}` : 'Not an image';
+      $('f-image-id').textContent = info.url
+        ? `mod.io ${id}${info.by ? ` · by ${info.by}` : ''}`
+        : `mod.io ${id} is a ${info.name ? `map ("${info.name}")` : 'mod'}, not an image.`;
+      if (info.thumb) {
+        const img = document.createElement('img');
+        img.src = info.thumb;
+        img.alt = '';
+        $('f-image-thumb').replaceChildren(img);
+      }
+    }).catch((err) => {
+      if ($('f-image-choose') !== choose) return;
+      $('f-image-name').textContent = err?.status === 404 ? 'Not on mod.io' : 'mod.io unreachable';
+      $('f-image-id').textContent = `mod.io ${id}`;
+    });
+  }
+  const set = (next, name) => {
+    vp.setProp(mesh, 'modId', next);
+    commit();
+    buildSelectionPanel();
+    toast(next ? `Frame now shows ${name ? `"${name}"` : `image ${next}`}.` : 'Frame emptied.');
+  };
+  choose.onclick = () => openImagePicker({ current: id, onPick: (mod) => set(mod.id, mod.name) });
+  $('f-image-clear').onclick = () => set(0);
+}
+
+/**
+ * Find a picture for a frame. Four ways in, one per tab, and every one ends in
+ * `onPick({ id, name })`.
+ */
+function openImagePicker({ current = 0, onPick, tab = 'browse' }) {
+  const body = document.createElement('div');
+  body.className = 'imgpicker';
+  const tabs = document.createElement('div');
+  tabs.className = 'seg';
+  const panes = {};
+  const TABS = [['browse', 'Library'], ['mine', 'My images'], ['upload', 'Upload new'], ['byid', 'By id']];
+  for (const [key, label] of TABS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn';
+    b.textContent = label;
+    b.dataset.tab = key;
+    b.onclick = () => show(key);
+    tabs.appendChild(b);
+    const pane = document.createElement('div');
+    pane.className = 'imgpane';
+    pane.hidden = true;
+    panes[key] = pane;
+  }
+  body.append(tabs, ...Object.values(panes));
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.style.margin = '10px 0 0';
+  note.textContent = IMAGE_ACCOUNT_NOTE;
+  body.appendChild(note);
+
+  const pick = (mod) => { closeDialog(); onPick({ id: mod.id, name: mod.name }); };
+
+  const card = (mod) => {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'imgcard' + (mod.id === current ? ' on' : '');
+    const img = document.createElement('img');
+    img.src = modioUrlOrNull(mod.logo?.thumb_320x180) || '';
+    img.alt = '';
+    img.loading = 'lazy';
+    const name = document.createElement('span');
+    name.textContent = mod.name || `Image ${mod.id}`;
+    const by = document.createElement('small');
+    by.textContent = `${mod.submitted_by?.username || ''} · ${mod.id}`;
+    el.append(img, name, by);
+    el.title = `${mod.name} — mod.io ${mod.id}`;
+    el.onclick = () => pick(mod);
+    return el;
+  };
+
+  const filled = new Set();
+  const fill = {
+    browse(pane) {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.placeholder = 'Search image names, or leave blank for the newest';
+      const status = document.createElement('p');
+      status.className = 'hint';
+      const grid = document.createElement('div');
+      grid.className = 'imggrid scroll';
+      pane.append(input, status, grid);
+      let query = '', offset = 0, exhausted = false, loading = false, token = 0, debounce = null;
+      const run = async (reset) => {
+        if (reset) { offset = 0; exhausted = false; grid.replaceChildren(); }
+        else if (loading || exhausted) return;
+        const mine = reset ? ++token : token;
+        loading = true;
+        status.textContent = 'Searching mod.io…';
+        try {
+          const res = await modioSearchImages(query, offset);
+          if (mine !== token) return;
+          status.textContent = res.result_total ? `${res.result_total} image${res.result_total === 1 ? '' : 's'}` : 'No images found.';
+          for (const mod of res.data) grid.appendChild(card(mod));
+          offset += res.data.length;
+          exhausted = !res.data.length || offset >= res.result_total;
+        } catch (err) {
+          if (mine !== token) return;
+          status.textContent = `Could not reach mod.io: ${err.message}`;
+          exhausted = true;
+        } finally {
+          if (mine === token) loading = false;
+        }
+      };
+      input.oninput = () => { query = input.value; clearTimeout(debounce); debounce = setTimeout(() => run(true), 300); };
+      grid.onscroll = () => { if (grid.scrollTop + grid.clientHeight > grid.scrollHeight - 48) run(false); };
+      run(true);
+      setTimeout(() => input.focus(), 0);
+    },
+    async mine(pane) {
+      if (!modioToken()) {
+        const p = document.createElement('p');
+        p.className = 'hint';
+        p.textContent = 'Sign in to mod.io to see the images uploaded under your own account.';
+        const b = document.createElement('button');
+        b.className = 'btn';
+        b.type = 'button';
+        b.textContent = 'Sign in to mod.io';
+        b.onclick = () => openSignInDialog(() => openImagePicker({ current, onPick, tab: 'mine' }));
+        pane.append(p, b);
+        return;
+      }
+      const status = document.createElement('p');
+      status.className = 'hint';
+      status.textContent = 'Fetching your images…';
+      const grid = document.createElement('div');
+      grid.className = 'imggrid scroll';
+      pane.append(status, grid);
+      try {
+        const mods = await modioMyImages();
+        status.textContent = mods.length
+          ? `${mods.length} image${mods.length === 1 ? '' : 's'} under ${modioCachedUsername() || 'your account'}`
+          : 'You have not uploaded any images yet.';
+        for (const mod of mods) grid.appendChild(card(mod));
+      } catch (err) {
+        status.textContent = `Could not reach mod.io: ${err.message}`;
+      }
+    },
+    upload(pane) {
+      if (!modioToken()) {
+        const p = document.createElement('p');
+        p.className = 'hint';
+        p.textContent = 'An image is published to mod.io under your own account, the way the game '
+          + 'publishes one. Sign in first.';
+        const b = document.createElement('button');
+        b.className = 'btn';
+        b.type = 'button';
+        b.textContent = 'Sign in to mod.io';
+        b.onclick = () => openSignInDialog(() => openImagePicker({ current, onPick, tab: 'upload' }));
+        pane.append(p, b);
+        return;
+      }
+      const file = document.createElement('input');
+      file.type = 'file';
+      file.accept = Object.keys(IMAGE_TYPES).join(',');
+      const preview = document.createElement('img');
+      preview.className = 'imgpreview';
+      preview.hidden = true;
+      const nameRow = document.createElement('div');
+      nameRow.className = 'field';
+      const nameLabel = document.createElement('span');
+      nameLabel.textContent = 'Name';
+      const name = document.createElement('input');
+      name.type = 'text';
+      name.maxLength = 50;
+      name.placeholder = 'What the image is called on mod.io';
+      nameRow.append(nameLabel, name);
+      const status = document.createElement('p');
+      status.className = 'hint';
+      status.textContent = `PNG or JPEG, up to ${IMAGE_MAX_BYTES / 1048576} MB and at least `
+        + `${IMAGE_MIN_SIZE.width} × ${IMAGE_MIN_SIZE.height} pixels — mod.io's own limits. `
+        + 'It is public once uploaded, like every image the game uploads.';
+      const go = document.createElement('button');
+      go.className = 'btn';
+      go.type = 'button';
+      go.textContent = 'Upload to mod.io';
+      go.disabled = true;
+      pane.append(file, preview, nameRow, status, go);
+      let chosen = null;
+      file.onchange = async () => {
+        chosen = null;
+        go.disabled = true;
+        const f = file.files?.[0];
+        if (!f) return;
+        const problem = await imageFileProblem(f);
+        if (problem) { status.textContent = problem; preview.hidden = true; return; }
+        chosen = f;
+        preview.src = URL.createObjectURL(f);
+        preview.hidden = false;
+        if (!name.value.trim()) name.value = f.name.replace(/\.[^.]+$/, '').slice(0, 50);
+        status.textContent = `${(f.size / 1048576).toFixed(1)} MB. Ready to upload as a public image under `
+          + `${modioCachedUsername() || 'your account'}.`;
+        go.disabled = false;
+      };
+      go.onclick = async () => {
+        if (!chosen) return;
+        const label = name.value.trim() || chosen.name;
+        go.disabled = true;
+        file.disabled = true;
+        status.textContent = 'Uploading to mod.io…';
+        try {
+          const mod = await modioUploadImage({ file: chosen, name: label });
+          toast(`Uploaded "${mod.name}" to mod.io as ${mod.id}.`);
+          pick(mod);
+        } catch (err) {
+          status.textContent = err.message;
+          go.disabled = false;
+          file.disabled = false;
+        }
+      };
+    },
+    byid(pane) {
+      const row = document.createElement('div');
+      row.className = 'field';
+      const label = document.createElement('span');
+      label.textContent = 'mod.io id';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.inputMode = 'numeric';
+      input.placeholder = 'e.g. 5931043';
+      if (current) input.value = String(current);
+      row.append(label, input);
+      const status = document.createElement('p');
+      status.className = 'hint';
+      status.textContent = 'The number at the end of an image\'s mod.io address, or the modId another map uses.';
+      const go = document.createElement('button');
+      go.className = 'btn';
+      go.type = 'button';
+      go.textContent = 'Use this image';
+      go.onclick = async () => {
+        const id = imageIdOf(input.value.trim());
+        if (!id) { status.textContent = 'That is not a mod.io id.'; return; }
+        go.disabled = true;
+        status.textContent = 'Checking…';
+        try {
+          const info = await modioImageInfo(id);
+          if (!info.url) { status.textContent = `${id} is on mod.io but is not an image.`; go.disabled = false; return; }
+          pick({ id, name: info.name });
+        } catch (err) {
+          status.textContent = err?.status === 404 ? `There is no mod.io entry ${id}.` : `Could not reach mod.io: ${err.message}`;
+          go.disabled = false;
+        }
+      };
+      pane.append(row, status, go);
+    },
+  };
+
+  function show(key) {
+    for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === key);
+    for (const [k, pane] of Object.entries(panes)) pane.hidden = k !== key;
+    if (!filled.has(key)) { filled.add(key); fill[key](panes[key]); }
+  }
+
+  openDialog({
+    title: 'Choose an image',
+    body,
+    wide: true,
+    actions: [{ label: 'Cancel', ghost: true, run: () => {} }],
+  });
+  show(tab);
+}
+
+/** Why mod.io would refuse this file as an image, or null if it would not. */
+async function imageFileProblem(file) {
+  if (!IMAGE_TYPES[file.type]) return 'Only PNG and JPEG images can be uploaded.';
+  if (file.size > IMAGE_MAX_BYTES) return `That is ${(file.size / 1048576).toFixed(1)} MB; mod.io allows up to ${IMAGE_MAX_BYTES / 1048576} MB.`;
+  try {
+    const bmp = await createImageBitmap(file);
+    const { width, height } = bmp;
+    bmp.close();
+    if (width < IMAGE_MIN_SIZE.width || height < IMAGE_MIN_SIZE.height) {
+      return `That image is ${width} × ${height}; mod.io needs at least ${IMAGE_MIN_SIZE.width} × ${IMAGE_MIN_SIZE.height}.`;
+    }
+  } catch {
+    return 'That file could not be read as an image.';
+  }
+  return null;
+}
+
+/**
+ * One line for the publish dialog about the map's custom images, or null if
+ * it has none. Frames with nothing chosen are counted, and every distinct id
+ * is looked up, since a map pointing at an image that is gone or is not an
+ * image shows an empty frame in every headset that downloads it.
+ */
+async function customImageReport() {
+  const frames = vp.designObjects().filter((m) => m.userData.def?.image);
+  if (!frames.length) return null;
+  const ids = [...new Set(frames.map((m) => imageIdOf(m.userData.props?.modId)).filter(Boolean))];
+  const empty = frames.filter((m) => !imageIdOf(m.userData.props?.modId)).length;
+  const bad = [];
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const info = await modioImageInfo(id);
+      if (!info.url) bad.push(`${id} is not an image`);
+    } catch (err) {
+      bad.push(err?.status === 404 ? `${id} is not on mod.io` : `${id} could not be checked`);
+    }
+  }));
+  const parts = [`This map shows ${ids.length} custom image${ids.length === 1 ? '' : 's'}, each a separate public entry on mod.io that the map points at. Custom images show in the game on business (manager) accounts.`];
+  if (empty) parts.push(`${empty} frame${empty === 1 ? ' has' : 's have'} no image chosen.`);
+  if (bad.length) parts.push(`Image ${bad.join('; image ')} — those frames will be empty.`);
+  return parts.join(' ');
+}
+
 function wirePropRows(mesh) {
   wireSpawnerRows(mesh);
   wireMessageRows(mesh);
+  wireImageRow(mesh);
   const keys = Object.keys(mesh.userData.props || {});
   wireDamageVisibleRow(mesh);
   keys.forEach((key, i) => {
@@ -6200,6 +6555,17 @@ async function openUploadDialog(keepAnchors = true) {
       + 'or use a picture of your own.'
     : 'Taken from the view as you left it. Close this and reframe the map to take another.';
   body.appendChild(shotNote);
+
+  // What the map's custom images will look like to whoever downloads it,
+  // filled in once mod.io has answered.
+  const imageNote = document.createElement('p');
+  imageNote.className = 'hint';
+  imageNote.style.cssText = 'margin:0 0 14px';
+  imageNote.hidden = true;
+  body.appendChild(imageNote);
+  customImageReport().then((text) => {
+    if (text) { imageNote.textContent = text; imageNote.hidden = false; }
+  }).catch(() => {});
 
   // Only an update ever offers this, because only an update has a picture worth
   // keeping. Taking a fresh screenshot on every upload meant a map republished

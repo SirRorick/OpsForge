@@ -14,7 +14,7 @@ Delete any of them and that object falls back to its stand-in shape from
 `src/placeholders.js` — a partial folder is fine, and an empty one still runs.
 The **Stand-ins** switch in the toolbar flips between the two at any time.
 
-195 files:
+196 files:
 
 - BarrierCorner.glb
 - BarrierFull.glb
@@ -64,6 +64,7 @@ The **Stand-ins** switch in the toolbar flips between the two at any time.
 - CrystalDark01.glb
 - CrystalDark02.glb
 - CrystalDark03.glb
+- CustomImage.glb
 - CustomMessage.glb
 - Cylinder.glb
 - CylinderGrounded.glb

@@ -1525,6 +1525,31 @@ export const BUILTIN_PACKS = [
       size: [1, 1, 0.01], pivot: "center", rotationAxes: "xyz", floor: false, facing: "z",
       color: "#8FA6B8", defaultScale: [1, 1, 1], model: "CustomMessage",
       text: { prop: "content", inset: 0.06 }, icon: "icon_text_obj" },
+    // A picture hung in the arena. The image is not in the map: it is uploaded
+    // to mod.io on its own, as a mod tagged `ImageObject` holding one PNG or
+    // JPEG, and the map carries only that mod's id -- `"modId":5931043`, and
+    // 0 for a frame with nothing chosen yet. Any public image works in any map:
+    // all 146 placed images in the library were uploaded by a different
+    // account from the map that shows them.
+    //
+    // Measured from `CustomImage.glb`: a frame of four bars 0.064 m wide round
+    // a 1 m square, 0.057 m deep, backed at the far face, origin at the centre.
+    // Like the message pane, the game stretches it in X and Y only -- every
+    // one of the 194 placed in the library is scale 1 in Z.
+    //
+    // **How the game fits an image into the frame is not confirmed.** The
+    // editor draws it whole and in proportion, centred in the opening, because
+    // the library suggests the game does: frames rarely share their image's
+    // shape (60 stretched to 2:1 show near-square pictures), and a game that
+    // filled the frame would have squashed every one of them.
+    { type: "CustomImage", objectType: "CustomImage", props: { modId: 0 },
+      label: "Custom Image", category: "Emplacements", shape: "imageFrame",
+      size: [1, 1, 0.057], pivot: "center", rotationAxes: "xyz", floor: false, facing: "z",
+      color: "#8FA6B8", defaultScale: [1, 1, 1], model: "CustomImage",
+      image: { prop: "modId", inset: 0.064 },
+      // The game's sprite atlases carry no icon for it; the library draws the
+      // stand-in frame instead, as it does for any entry without one.
+      noIcon: "the game ships no icon for the custom image frame" },
     ],
   },
   {

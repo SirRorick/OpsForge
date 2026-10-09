@@ -646,6 +646,53 @@ const TEXT_PX = 512;           // across the long side; the pane is a metre or s
  * greyed and italic over a hatched card, so a glance at the map says which
  * signs are the author's notes to themselves.
  */
+/** A frame's `modId`, as a positive integer or 0 for "none chosen". */
+function imageModId(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+/** What an empty or unresolved frame says across its opening. */
+function imageCardText(entry, id) {
+  switch (entry.state) {
+    case 'none': return 'Custom image — none chosen yet';
+    case 'loading': return `Loading image ${id}…`;
+    case 'missing': return `Image ${id} is not on mod.io`;
+    case 'notImage': return `mod.io entry ${id} is not an image`;
+    default: return `Image ${id} — mod.io could not be reached`;
+  }
+}
+
+/**
+ * Load a picture as a texture, scaled down to at most 2048 px on its long
+ * side. Images on mod.io run to 5000 px and 7 MB, which is far more than a
+ * frame a metre or two across can show, and a texture past the GPU's limit is
+ * resized anyway -- with a console warning and a frame's stall.
+ */
+async function loadImageTexture(url) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.decoding = 'async';
+  img.src = url;
+  await img.decode();
+  const LIMIT = 2048;
+  const k = Math.min(1, LIMIT / Math.max(img.naturalWidth, img.naturalHeight));
+  let source = img;
+  if (k < 1) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    source = c;
+  }
+  const texture = new THREE.Texture(source);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  // `image.width` is what the fit reads, and an <img> reports its CSS size.
+  if (source === img) texture.image = Object.assign(img, { width: img.naturalWidth, height: img.naturalHeight });
+  return texture;
+}
+
 function textTexture(content, aspect, live) {
   const w = aspect >= 1 ? TEXT_PX : Math.max(64, Math.round(TEXT_PX * aspect));
   const h = aspect >= 1 ? Math.max(64, Math.round(TEXT_PX / aspect)) : TEXT_PX;
@@ -1257,6 +1304,12 @@ export class Viewport extends EventTarget {
     this._screenTextures = new Map();
     this._edges = new Map();
     this._texts = new Map();
+    // Custom images: the plane in each frame, and one entry per mod id however
+    // many frames show it. `imageSource` is how a mod id becomes a picture --
+    // set by app.js, which is where mod.io lives, so nothing here talks to it.
+    this._images = new Map();
+    this._imageCache = new Map();
+    this.imageSource = null;
     this._gltf = new GLTFLoader();
 
     this._initRenderer();
@@ -2053,6 +2106,7 @@ export class Viewport extends EventTarget {
     this._refreshScreen(mesh);
     this._refreshEdges(mesh);
     this._refreshText(mesh);
+    this._refreshImage(mesh);
     this._refreshField(mesh);
     this._refreshOutside(mesh);
     this.applyVisibility(mesh);
@@ -2087,6 +2141,7 @@ export class Viewport extends EventTarget {
         this._refreshScreen(mesh);
         this._refreshEdges(mesh);
         this._refreshText(mesh);
+        this._refreshImage(mesh);
         const figure = this._figures.get(mesh)?.child;
         if (figure) figure.position.y = mesh.geometry.boundingBox.max.y;
       } else {
@@ -2745,6 +2800,144 @@ export class Viewport extends EventTarget {
     this._texts.delete(mesh);
   }
 
+  // -- custom images ---------------------------------------------------------
+  // A frame showing a picture uploaded to mod.io on its own. The map holds only
+  // the picture's mod id, so the picture is fetched -- once per id, however
+  // many frames show it -- and hung in the opening the way the jumbotron's
+  // screen is. Until it arrives, or if it never does, the opening says why.
+  //
+  // The picture is drawn whole and in proportion inside the opening, however
+  // the frame is stretched. That is how the game appears to do it (see the
+  // CustomImage entry in packs.js) and it is not confirmed. A child plane is
+  // stretched with its parent, so the fit is worked out against the frame's
+  // world scale just before each draw, which covers a drag, a typed number
+  // and an undo without any of them having to know.
+
+  /** Build or replace the picture in one frame. */
+  _refreshImage(mesh) {
+    this._dropImage(mesh);
+    const spec = mesh.userData.def?.image;
+    if (!spec) return;
+
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const b = mesh.geometry.boundingBox;
+    const inset = spec.inset ?? 0;
+    const width = (b.max.x - b.min.x) - inset * 2;
+    const height = (b.max.y - b.min.y) - inset * 2;
+    if (!(width > 0 && height > 0)) return;
+
+    const id = imageModId(mesh.userData.props?.[spec.prop]);
+    const entry = this._imageEntry(id);
+    const ready = entry.state === 'ready';
+
+    // A backing across the whole opening, and the thing a click lands on. The
+    // game's own frame is backed by a single-sided quad that faces away from
+    // the opening, so without this a click on the picture passed straight
+    // through the frame and selected nothing. Until there is a picture, the
+    // backing is also where the frame says why there is not.
+    const backing = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({
+        color: ready ? 0x0b1014 : 0xffffff,
+        map: ready ? null : textTexture(imageCardText(entry, id), width / height, false),
+        side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      })
+    );
+    backing.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.min.z);
+    backing.rotation.y = Math.PI;
+    backing.userData.decor = true;
+
+    if (ready) {
+      const pic = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, height),
+        new THREE.MeshBasicMaterial({
+          map: entry.texture,
+          side: THREE.DoubleSide,
+          polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+        })
+      );
+      pic.raycast = () => {};
+      pic.userData.decor = true;
+      const aspect = entry.aspect;
+      const world = new THREE.Vector3();
+      pic.onBeforeRender = () => {
+        mesh.getWorldScale(world);
+        const openW = width * Math.abs(world.x);
+        const openH = height * Math.abs(world.y);
+        if (!(openW > 0 && openH > 0)) return;
+        // Contain: the whole picture, as large as the opening allows.
+        const wide = openW / openH > aspect;
+        const fx = wide ? (openH * aspect) / openW : 1;
+        const fy = wide ? 1 : (openW / aspect) / openH;
+        if (pic.scale.x === fx && pic.scale.y === fy) return;
+        pic.scale.set(fx, fy, 1);
+        pic.updateMatrix();
+        pic.matrixWorld.multiplyMatrices(backing.matrixWorld, pic.matrix);
+      };
+      backing.add(pic);
+    }
+    mesh.add(backing);
+    this._images.set(mesh, backing);
+  }
+
+  _dropImage(mesh) {
+    const backing = this._images.get(mesh);
+    if (!backing) return;
+    for (const part of [backing, ...backing.children]) {
+      part.geometry.dispose();
+      part.material.dispose();
+    }
+    // The picture is shared by every frame showing that id and stays in the
+    // cache; only a card drawn for this frame alone is this frame's to free.
+    backing.material.map?.dispose();
+    backing.removeFromParent();
+    this._images.delete(mesh);
+  }
+
+  /**
+   * What is known about one image id: `{ state, texture, aspect, name }`,
+   * where state is none, loading, ready, missing (no such mod), notImage (a
+   * mod that is not an image) or offline. The first ask starts the fetch, and
+   * every frame showing the id is redrawn when it settles.
+   */
+  _imageEntry(id) {
+    if (!id) return { state: 'none' };
+    let entry = this._imageCache.get(id);
+    if (entry) return entry;
+    entry = { state: 'loading' };
+    this._imageCache.set(id, entry);
+    const settle = () => {
+      for (const m of this.objects) {
+        const spec = m.userData.def?.image;
+        if (spec && imageModId(m.userData.props?.[spec.prop]) === id) this._refreshImage(m);
+      }
+      this.emit('change');
+    };
+    Promise.resolve(this.imageSource ? this.imageSource(id) : Promise.reject(new Error('offline')))
+      .then(async (info) => {
+        entry.name = info?.name || '';
+        if (!info?.url) { entry.state = 'notImage'; return; }
+        const texture = await loadImageTexture(info.url);
+        entry.texture = texture;
+        entry.aspect = texture.image.width / texture.image.height;
+        entry.state = 'ready';
+      })
+      .catch((err) => {
+        entry.state = err?.status === 404 ? 'missing' : 'offline';
+        // A failure that might be the network's is not remembered, so the next
+        // frame to ask tries again rather than showing "unreachable" for good.
+        if (entry.state === 'offline') this._imageCache.delete(id);
+      })
+      .finally(settle);
+    return entry;
+  }
+
+  /** The name the library gave an image, once it has been fetched. */
+  imageName(id) {
+    return this._imageCache.get(imageModId(id))?.name || '';
+  }
+
   /** One texture per image, however many objects wear it. */
   _screenTexture(url) {
     if (!this._screenTextures.has(url)) {
@@ -2857,6 +3050,7 @@ export class Viewport extends EventTarget {
       this._refreshScreen(mesh);
       this._refreshEdges(mesh);
       this._refreshText(mesh);
+      this._refreshImage(mesh);
       // The pad the figure stands on just changed height under it.
       const figure = this._figures.get(mesh)?.child;
       if (figure) figure.position.y = model.geometry.boundingBox.max.y;
@@ -2880,6 +3074,7 @@ export class Viewport extends EventTarget {
       this._dropScreen(m);
       this._dropEdges(m);
       this._dropText(m);
+      this._dropImage(m);
       m.removeFromParent();
       const i = this.objects.indexOf(m);
       if (i >= 0) this.objects.splice(i, 1);
@@ -2907,6 +3102,7 @@ export class Viewport extends EventTarget {
       this._dropScreen(m);
       this._dropEdges(m);
       this._dropText(m);
+      this._dropImage(m);
       m.removeFromParent();
     }
     this.objects.length = 0;
@@ -3238,6 +3434,8 @@ export class Viewport extends EventTarget {
     this._refreshField(mesh);
     // The message's own words are a prop, so this is what redraws them.
     this._refreshText(mesh);
+    // And a custom image's picture is one too.
+    this._refreshImage(mesh);
     this.markDirty(mesh);
     this.emit('change');
   }

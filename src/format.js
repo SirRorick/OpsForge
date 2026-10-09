@@ -207,6 +207,8 @@ export const OBJECT_PROP_KEYS = {
   // the sign, `showInGame` a real JSON boolean. Both are written before "type",
   // in this order, exactly as the game writes them.
   CustomMessage: ['content', 'showInGame'],
+  // A mod.io mod id, written as a bare integer: `"modId":5931043`.
+  CustomImage: ['modId'],
 };
 
 /**
