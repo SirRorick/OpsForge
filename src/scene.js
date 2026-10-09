@@ -2921,6 +2921,14 @@ export class Viewport extends EventTarget {
   /** Stand the design where a layer says it stands in that hall. */
   setDesignTransform(offset, yaw) {
     const o = offset || { x: 0, y: 0, z: 0 };
+    // A selection is held by the pivot, and the pivot stands in the room, not
+    // in the map. Left there, a selected piece stayed put while the rest of the
+    // design went to the hall's placement -- and when opening the venue then
+    // let go of the selection, `rebuildPivot` handed it back to the design at
+    // that stale room position, which is a different place in the map. So the
+    // piece goes back to the design first and rides the frame like the rest.
+    const held = this.pivot.children.length > 0;
+    for (const child of [...this.pivot.children]) this.mapRoot.attach(child);
     // Unity to three.js is the reflection in Z, and a turn about Y changes sign
     // with it. Same conversion `setNavCloud` makes for the grid, for the same
     // reason and in the same direction.
@@ -2928,6 +2936,8 @@ export class Viewport extends EventTarget {
     this.mapRoot.position.fromArray(frame.position);
     this.mapRoot.rotation.set(0, frame.yaw, 0);
     this.mapRoot.updateMatrixWorld(true);
+    // ...and the pivot is stood back over it, wherever that now is.
+    if (held) this.rebuildPivot();
   }
 
   /** The placement it is standing at now, in the values a layer stores. */
