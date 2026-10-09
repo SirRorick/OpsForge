@@ -44,6 +44,7 @@ import {
 import {
   MODES, fieldsFor, keysFor, missingRequirements, newRuleSet, setValue, clampInt,
   joinFlags, parseFlags, overrideCount, INT, BOOL, ENUM, FLAGS, FLAG_ALL, FLAG_NONE, DICT_FOR_KIND,
+  ruleRepairs,
 } from './rules.js';
 import { unityEulerToQuat, convertPosition } from './unity.js';
 import { LOOK_COLOURS } from './looks.js';
@@ -868,6 +869,11 @@ function getMap(doc) {
   if (floating.length) warnings.push(`Enemy spawns off the ground: ${floating.join(', ')}.`);
   if (ovals.length) warnings.push(`Cylinders stretched oval, which the game draws round — give each equal x and z: ${ovals.join(', ')}.`);
   if (!(doc.ruleSets || []).length) warnings.push('No rule sets: the game has no mode to offer on this map.');
+  const repairs = ruleRepairs(doc.ruleSets);
+  if (repairs.length) {
+    warnings.push(`${repairs.length} rule setting(s) were written by an older OpsForge in a form the game does not read `
+      + `(${[...new Set(repairs.map((r) => r.key))].join(', ')}). Setting them again with set_rule_values writes them correctly.`);
+  }
   for (const [i, rs] of (doc.ruleSets || []).entries()) {
     const missing = missingRequirements(rs.type, present);
     if (missing.length) warnings.push(`Rule set ${i} (${rs.name}) cannot be played until the map has ${missing.join(', ')}.`);

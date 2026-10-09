@@ -140,8 +140,10 @@ and `WeaponSourceRule` and `AllowedWeaponsRule` have one each. And the name
 gives the key: for all 23 keys an export confirms, **the key is exactly the
 asset name with the `Rule` suffix removed** — `GameDurationRule` →
 `GameDuration`, `SingleWeaponPerSpawnerRule` → `SingleWeaponPerSpawner`, 23 for
-23. The other 23 keys are derived that way, and `src/rules.js` marks them
-`confirmed: false` so the editor can say which is which.
+23. The other 23 keys were derived that way — and for two of them the
+derivation was wrong. See *What the library showed* below: every key is now
+confirmed from game-written maps, and the two lives counts are not named after
+their assets.
 
 Two spellings in there are worth not tidying. `ShowSpawnZoneArrowInLobby.asset`
 has no `Rule` suffix at all, while its key matches the file. And
@@ -155,8 +157,9 @@ The screen renders five sections in order: `GAME`, `OBJECTIVES`, `WEAPON`, then
 them. Three of them are identical in all five modes; only the game and
 objectives sections differ, and section 8 of the spec lists exactly how.
 
-Four rows are conditional on another setting: the two survival lives fields on
-`LifeMode`, `AllowedWeapons` on `EnableAllowedWeapons`, and the respawn block on
+Four rows are conditional on another setting: the two survival lives fields
+(`PlayerMaxLives` under the Individual life mode, `TeamMaxLives` under
+`TeamLives`) on `LifeMode`, `AllowedWeapons` on `EnableAllowedWeapons`, and the respawn block on
 `EnableWeaponRespawnTimePerWeaponType`, which swaps one global field for nine
 per-weapon ones. `WeaponDespawnTime` is present in both states.
 
@@ -164,14 +167,15 @@ per-weapon ones. `WeaponDespawnTime` is present in both states.
 and second steppers. The seconds stepper stops at 59 and does not roll over, and
 the ten-second floor is on the total, so 0m 0s through 0m 9s are not reachable.
 
-Three numeric ceilings are narrower than the general 10000 and are the ones to
-lose in a refactor: penalty time at 100, domination objective at 100, and the
-two co-op lives fields at 20 and 100.
+Two numeric ceilings are narrower than the general 10000 and are the ones to
+lose in a refactor: penalty time at 100, and the two co-op lives fields at 20
+and 100. Two are wider than the spec says: the game writes a score objective up
+to **300000** and a domination objective well past 100 (7200 is the highest
+seen), so the editor writes up to 300000 and 10000 respectively.
 
-Ranges bound what the editor *writes*, never what it reads. The `Rules Examples`
-export carries `DominationObjective: 101` against a stated ceiling of 100, so
-clamping on load would rewrite a file the game itself produced. A loaded value
-outside its range is flagged in the panel and left alone.
+Ranges bound what the editor *writes*, never what it reads: clamping on load
+would rewrite a file somebody produced. A loaded value outside its range is
+flagged in the panel and left alone.
 
 `fallback` in `src/rules.js` is the game's own value for an untouched setting.
 It is display only: the editor shows it greyed inside each control and never
@@ -180,8 +184,9 @@ untouched setting stays absent.
 
 ### Flags
 
-Multi-select values are semicolon-joined member lists. **A full selection is
-spelled out, not collapsed** — a back holster with four of its five weapons
+Multi-select values are semicolon-joined member lists, and **nothing ticked is
+an empty string** — `"HolsterWeaponsBackLeft":""` — never `"None"`. **A full
+selection is spelled out, not collapsed** — a back holster with four of its five weapons
 ticked was written `"Shotgun;SniperRifle;RiotShield;RPG"`, and the one
 two-of-two value any export contains was written `"Spawners;Holsters"` rather
 than `"All"`. `All` is a display convention of the in-game dropdown only.
@@ -225,28 +230,55 @@ Getting this wrong is silent. A holster sent a name the game does not recognise
 matches nothing and reads as **None** in the headset — no error, no warning, and
 a map that looks correct everywhere else.
 
+### What the library showed
+
+On 2026-10-08 every map in the mod.io library was downloaded and read: 633
+maps, 3109 rule sets. The archive a map arrives in says which program zipped
+it — the game's carry a ZIP64 extra field and a real timestamp, OpsForge's carry
+neither and the 1980 epoch — and 595 were the game's. The game uploads a map
+file byte for byte, so a game-zipped map can still have been *written* by
+another tool; every finding below was therefore checked again on the 532 maps
+last updated before OpsForge existed, and held on every one.
+
+- **The lives counts are `PlayerMaxLives` and `TeamMaxLives`.** Their assets
+  are `IndividualMaxLivesSurvivalRule` and `MaxLivesSurvivalRule`, and the
+  asset-name rule gave the editor those two keys, which appear in none of the
+  3109 rule sets. The game's two appear in 54, `TeamMaxLives` always beside
+  `LifeMode: TeamLives`. A lives count the editor wrote was never applied.
+- **Life modes are written `TeamLives` and `Unlimited`**, not `Team` and
+  `UnlimitedLives`. `Permadeath` is confirmed by the in-game export. The
+  Individual mode is the default and so is never written; its spelling is
+  probably `PlayerLives` (its row is shown by `PlayerLivesModeCondition`, as
+  the team row is by `TeamLivesModeCondition`), and the editor offers it only
+  as "Default", which removes the key and writes no guess.
+- **An emptied holster is `""`.** 78 times in game-written maps; `"None"`
+  never. The editor wrote `"None"` until this was known.
+- **Allowed Weapons uses the rule spelling**, as was inferred: 19 game-written
+  rule sets, `Revolver;TommyGun;Shotgun;SniperRifle;Grenade;RPG;Flashbang`.
+- **The objective ceilings are not the spec's.** Score objectives of 20000,
+  41500, 101399 and 123729 from a dozen accounts, and exactly 300000 from five
+  separate ones — never higher. Domination objectives of 180 to 7200.
+- **Survival's duration defaults to 3m.** The game writes only what was changed:
+  in the four other modes 300 seconds is never written and 180 is, and in
+  Survival it is the other way round. Together with the separate
+  `GameSurvivalDurationRule.asset` and the in-game export's 240 against 360,
+  that settles it.
+- **Every other key is confirmed**, including the nine per-weapon respawn times
+  with `Riotshield`'s small s, `ShowVest` and `OneHandShootAllowed` written
+  only as `false`, and `TeamPermadeath: BlueTeam`.
+
+Eight maps in the library carry values only an older OpsForge wrote — `"None"`,
+`UnlimitedLives`, and holsters spelled the map object's way (`Healthpack`,
+`Handgun`, `Sniper`), which match nothing. Opening one offers to put those
+right; see `ruleRepairs` in `src/rules.js`. One more map, exported by an
+August build, carries `"guid":undefined` in an anchor and cannot be opened by
+anything; the serialiser now leaves an undefined value out rather than writing
+the bare word.
+
 ### Still unconfirmed
 
-- **The literal an enum writes for a value no export used.** `Everyone`,
-  `Hard` and `Permadeath` are confirmed; `Off`, `BlueTeam`, `OrangeTeam`,
-  `Individual`, `Team`, `UnlimitedLives`, `Easy` and `Normal` are the spec's
-  option names and are what the editor writes if you pick them.
-- **How Allowed Weapons spells its weapons.** No export to hand has ever
-  carried an `AllowedWeapons` value. It is taken to share the holsters' spelling
-  above, being the same kind of control in the same dictionary listing the same
-  weapons under the same screen names, but nothing has been seen to confirm it.
-- **What a flags field emptied to nothing writes.** `None` is an option the
-  rules screen offers on the holsters and on Allowed Weapons, so it serialises
-  as something; `src/rules.js` writes `"None"`, and an empty string is the other
-  candidate if that turns out not to load.
-- **Whether Survival's game duration defaults to something other than 5m.** The
-  game keeps a separate `GameSurvivalDurationRule.asset` — a second instance of
-  `GameDurationRule`'s class, which is what a differently configured default
-  would look like — and the `Rules Examples` export wrote 240 there against 360
-  in the other four modes while nudging every other number by exactly one
-  stepper step, which points at 3m. The spec says 5m for every mode and that is
-  what the editor shows. `fallbacks: { GameDuration: 180 }` on the Survival mode
-  in `src/rules.js` is the whole change if the rules screen ever settles it.
+- **The literal for the two enum values no game-written map used:**
+  `OrangeTeam` (Team Permadeath) and the Individual life mode (see above).
 
 ## `anchors`
 

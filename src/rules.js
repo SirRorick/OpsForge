@@ -28,13 +28,23 @@
 //      keys a map file confirms, the key is exactly the asset name with the
 //      `Rule` suffix removed.
 //
-// Keys carry `confirmed: true` when a reference export contains them. The rest
-// are the asset-name derivation above — a strong pattern, 23 for 23, but still
-// a derivation, and `confirmed` is what the UI leans on to say so.
+//   4. The mod.io library, read in full on 2026-10-08: 633 maps, 3109 rule
+//      sets. Each archive says which program zipped it -- 595 by the game,
+//      with a ZIP64 extra field and a real timestamp, and 38 by OpsForge, with
+//      none and the 1980 epoch -- so what the *game* writes can be told apart
+//      from what this editor once wrote and the game merely kept.
 //
-// What is still unknown: the literal an enum writes for a value no export used
-// (`Off`, `BlueTeam`, `Individual` …), and whether a flags field emptied to
-// nothing writes `"None"` or `""`. Both are noted where they occur.
+// Keys carry `confirmed: true` when a game-written map contains them, which is
+// now every key here. The library also overturned the asset-name derivation
+// for exactly two of them: the lives counts are written `PlayerMaxLives` and
+// `TeamMaxLives`, not `IndividualMaxLivesSurvival` and `MaxLivesSurvival` as
+// their assets are named -- 54 rule sets use the first pair and none of 3109
+// uses the second. See `ruleRepairs` for the values an earlier OpsForge wrote
+// that the game does not read.
+//
+// What is still unknown: the literal an enum writes for a value no game-written
+// map used -- `OrangeTeam`, and the Individual life mode, which is the default
+// and so never written (see LifeMode).
 //
 // This module must stay free of three.js imports so it can run outside a
 // browser, and free of `packs.js` too — it is built before it (see ORDER in
@@ -140,14 +150,9 @@ const WAIST_HOLSTER = ['Revolver', 'Shotgun', 'Grenade', 'HealthKit', 'Flashbang
 /**
  * Allowed weapons, the seventh flags dropdown, in screen order.
  *
- * **Inferred, not confirmed.** No export to hand has ever carried an
- * `AllowedWeapons` value, so nothing shows what the game writes for it. It is
- * taken to share the holsters' spelling because it is the same kind of control
- * in the same `flagsValues` dictionary, listing the same weapons under the same
- * screen names, and the spec describes its None/All behaviour in the same
- * breath as theirs. If a restricted weapon list turns out not to take in game,
- * this line is the one to change — and the holsters above are settled either
- * way, since those are measured.
+ * Inferred from the holsters when it was written, and since confirmed: 19
+ * game-written rule sets in the library carry it, spelled the rule way and in
+ * this order -- `Revolver;TommyGun;Shotgun;SniperRifle;Grenade;RPG;Flashbang`.
  */
 const ALLOWED_WEAPONS = WEAPON_IDS.map((w) => RULE_WEAPON[w] ?? w);
 
@@ -170,7 +175,9 @@ const OPTION_LABELS = {
   RiotShield: 'Riot Shield',
   BlueTeam: 'Blue Team',
   OrangeTeam: 'Orange Team',
-  UnlimitedLives: 'Unlimited Lives',
+  PlayerLives: 'Individual',
+  TeamLives: 'Team',
+  Unlimited: 'Unlimited Lives',
 };
 
 export function optionLabel(value) {
@@ -231,7 +238,7 @@ const KEYS = {
   FriendlyFire: { kind: BOOL, label: 'Friendly fire', confirmed: true, fallback: false },
   // Derived from ShowVestRule.asset, which shares SilentBotSpawningRule's
   // class. The one bool that defaults on, along with OneHandShootAllowed.
-  ShowVest: { kind: BOOL, label: 'Show vest', fallback: true },
+  ShowVest: { kind: BOOL, label: 'Show vest', confirmed: true, fallback: true },
   ShowHelmet: { kind: BOOL, label: 'Show helmet', confirmed: true, fallback: false },
   HideMapOnLobby: { kind: BOOL, label: 'Hide map in lobby', confirmed: true, fallback: false },
   RequirePlayersInSpawnZone: {
@@ -252,12 +259,19 @@ const KEYS = {
   },
 
   // --- Objectives ---------------------------------------------------------
+  // The spec's ceiling of 10000 is not the game's. Game-written maps from a
+  // dozen accounts go past it -- 20000, 41500, 101399, 123729 -- and five
+  // separate accounts landed on exactly 300000, never anything higher, which
+  // is what holding a stepper against its stop looks like.
   ScoreObjective: {
-    kind: INT, label: 'Score objective', confirmed: true, fallback: 1500, min: 0, max: 10000,
+    kind: INT, label: 'Score objective', confirmed: true, fallback: 1500, min: 0, max: 300000,
   },
-  // 101 in the reference export, against a ceiling of 100. See `min`/`max` above.
+  // Nor is 100 this one's. Game-written maps carry 180, 500, 999, 2000, 2989,
+  // 6000, 7001 and 7200; no value repeats at the top, so where the stepper
+  // stops is not known, and 10000 is the general ceiling every other setting
+  // here has, above anything the game has been seen to write.
   DominationObjective: {
-    kind: INT, label: 'Domination objective', confirmed: true, fallback: 100, min: 1, max: 100,
+    kind: INT, label: 'Domination objective', confirmed: true, fallback: 100, min: 1, max: 10000,
   },
   FlagObjective: {
     kind: INT, label: 'Flags objective', confirmed: true, fallback: 10, min: 1, max: 10000,
@@ -265,19 +279,30 @@ const KEYS = {
   ShowDistanceToObjective: {
     kind: BOOL, label: 'Show distance to objective', confirmed: true, fallback: false,
   },
-  // Only `Permadeath` is confirmed. The other three literals are guesses in the
-  // same way `Off` is above.
+  // The game writes `TeamLives` (8 game-written rule sets) and `Unlimited`
+  // (29); `Permadeath` is in the in-game Rules Examples export. These replace
+  // the guesses `Team` and `UnlimitedLives`, which the game never wrote.
+  //
+  // Individual is the default and so never appears in a file. `PlayerLives` is
+  // its likely spelling -- the asset that shows the individual lives row is
+  // `PlayerLivesModeCondition`, as the team one is `TeamLivesModeCondition`
+  // for `TeamLives` -- but likely is not confirmed, so it is the fallback and
+  // not an option: "Default — Individual" in the dropdown removes the key,
+  // which plays exactly the same and writes no guess into anybody's map.
   LifeMode: {
     kind: ENUM, label: 'Life mode', confirmed: true,
-    fallback: 'Individual', options: ['Individual', 'Team', 'Permadeath', 'UnlimitedLives'],
+    fallback: 'PlayerLives', options: ['TeamLives', 'Permadeath', 'Unlimited'],
   },
-  IndividualMaxLivesSurvival: {
-    kind: INT, label: 'Individual player lives', fallback: 2, min: 1, max: 20,
-    when: (rs) => effectiveValue(rs, 'LifeMode') === 'Individual',
+  // Keyed as the game writes them, not as their assets are named: see the
+  // header. 46 game-written rule sets carry PlayerMaxLives (1–20 seen), 8
+  // carry TeamMaxLives, always beside `LifeMode: TeamLives`.
+  PlayerMaxLives: {
+    kind: INT, label: 'Individual player lives', confirmed: true, fallback: 2, min: 1, max: 20,
+    when: (rs) => effectiveValue(rs, 'LifeMode') === 'PlayerLives',
   },
-  MaxLivesSurvival: {
-    kind: INT, label: 'Shared team lives', fallback: 5, min: 1, max: 100,
-    when: (rs) => effectiveValue(rs, 'LifeMode') === 'Team',
+  TeamMaxLives: {
+    kind: INT, label: 'Shared team lives', confirmed: true, fallback: 5, min: 1, max: 100,
+    when: (rs) => effectiveValue(rs, 'LifeMode') === 'TeamLives',
   },
 
   // --- Weapon -------------------------------------------------------------
@@ -294,20 +319,20 @@ const KEYS = {
     fallback: 'Spawners', options: ['Spawners', 'Holsters'], required: true,
   },
   EnableWeaponRespawnTimePerWeaponType: {
-    kind: BOOL, label: 'Weapon respawn time per type', fallback: false,
+    kind: BOOL, label: 'Weapon respawn time per type', confirmed: true, fallback: false,
   },
   // One global field, or nine per-weapon ones — never both. Note the floors
   // differ: 1 on the global field, 0 on each per-type field.
   WeaponRespawnTime: {
-    kind: INT, label: 'Weapon respawn time', fallback: 5, min: 1, max: 10000, unit: 's',
+    kind: INT, label: 'Weapon respawn time', confirmed: true, fallback: 5, min: 1, max: 10000, unit: 's',
     when: (rs) => !effectiveValue(rs, 'EnableWeaponRespawnTimePerWeaponType'),
   },
   ...perWeaponRespawnKeys(),
   // Present in both states, always last of the block.
   WeaponDespawnTime: {
-    kind: INT, label: 'Weapon despawn time', fallback: 5, min: 1, max: 10000, unit: 's',
+    kind: INT, label: 'Weapon despawn time', confirmed: true, fallback: 5, min: 1, max: 10000, unit: 's',
   },
-  OneHandShootAllowed: { kind: BOOL, label: 'One-handed firing allowed', fallback: true },
+  OneHandShootAllowed: { kind: BOOL, label: 'One-handed firing allowed', confirmed: true, fallback: true },
 
   // --- Weapon spawners ----------------------------------------------------
   SingleWeaponPerSpawner: {
@@ -317,18 +342,18 @@ const KEYS = {
     kind: BOOL, label: 'Enable allowed weapons', confirmed: true, fallback: false,
   },
   AllowedWeapons: {
-    kind: FLAGS, label: 'Allowed weapons', fallback: FLAG_ALL, options: ALLOWED_WEAPONS,
+    kind: FLAGS, label: 'Allowed weapons', confirmed: true, fallback: FLAG_ALL, options: ALLOWED_WEAPONS,
     when: (rs) => effectiveValue(rs, 'EnableAllowedWeapons') === true,
   },
 
   // --- Holsters -----------------------------------------------------------
   // Six independent dropdowns; setting one to None does nothing to the others.
-  HolsterWeaponsBackLeft: { kind: FLAGS, label: 'Back left holster', fallback: FLAG_ALL, options: BACK_HOLSTER },
-  HolsterWeaponsBackRight: { kind: FLAGS, label: 'Back right holster', fallback: FLAG_ALL, options: BACK_HOLSTER },
-  HolsterWeaponsChestLeft: { kind: FLAGS, label: 'Chest left holster', fallback: FLAG_ALL, options: CHEST_HOLSTER },
-  HolsterWeaponsChestRight: { kind: FLAGS, label: 'Chest right holster', fallback: FLAG_ALL, options: CHEST_HOLSTER },
-  HolsterWeaponsWaistLeft: { kind: FLAGS, label: 'Waist left holster', fallback: FLAG_ALL, options: WAIST_HOLSTER },
-  HolsterWeaponsWaistRight: { kind: FLAGS, label: 'Waist right holster', fallback: FLAG_ALL, options: WAIST_HOLSTER },
+  HolsterWeaponsBackLeft: { kind: FLAGS, label: 'Back left holster', confirmed: true, fallback: FLAG_ALL, options: BACK_HOLSTER },
+  HolsterWeaponsBackRight: { kind: FLAGS, label: 'Back right holster', confirmed: true, fallback: FLAG_ALL, options: BACK_HOLSTER },
+  HolsterWeaponsChestLeft: { kind: FLAGS, label: 'Chest left holster', confirmed: true, fallback: FLAG_ALL, options: CHEST_HOLSTER },
+  HolsterWeaponsChestRight: { kind: FLAGS, label: 'Chest right holster', confirmed: true, fallback: FLAG_ALL, options: CHEST_HOLSTER },
+  HolsterWeaponsWaistLeft: { kind: FLAGS, label: 'Waist left holster', confirmed: true, fallback: FLAG_ALL, options: WAIST_HOLSTER },
+  HolsterWeaponsWaistRight: { kind: FLAGS, label: 'Waist right holster', confirmed: true, fallback: FLAG_ALL, options: WAIST_HOLSTER },
 };
 
 /**
@@ -343,7 +368,7 @@ function perWeaponRespawnKeys() {
   const out = {};
   for (const w of WEAPON_IDS) {
     out[`WeaponRespawnTime${suffix[w] ?? w}`] = {
-      kind: INT, label: `${optionLabel(w)} respawn time`, fallback: 5, min: 0, max: 10000, unit: 's',
+      kind: INT, label: `${optionLabel(w)} respawn time`, confirmed: true, fallback: 5, min: 0, max: 10000, unit: 's',
       when: (rs) => effectiveValue(rs, 'EnableWeaponRespawnTimePerWeaponType') === true,
     };
   }
@@ -398,14 +423,16 @@ const gameKeys = ({ permadeath = null, spawnZones = false } = {}) => [
 
 /**
  * A mode may carry `fallbacks`, overriding the value in KEYS for that mode
- * alone. Nothing uses it today, but the game keeps a second duration rule for
- * Survival — `GameSurvivalDurationRule.asset` is a separate instance of
- * `GameDurationRule`'s class — and the all-changed export wrote 240 there
- * against 360 everywhere else while nudging every other number by exactly one
- * step. Both point at Survival defaulting to 3m rather than 5m. The spec says
- * 5m for every mode and the spec is what this file follows, so if the rules
- * screen ever confirms it, `fallbacks: { GameDuration: 180 }` on Survival is
- * the whole change. Same display-only rule as a KEYS entry: never written.
+ * alone. Same display-only rule as a KEYS entry: never written.
+ *
+ * Survival's duration defaults to 3m, not the spec's 5m. Three things say so.
+ * The game keeps a second duration rule for it -- `GameSurvivalDurationRule
+ * .asset` is a separate instance of `GameDurationRule`'s class. The in-game
+ * all-changed export wrote 240 there against 360 everywhere else while nudging
+ * every other number by exactly one step. And the library, where the game
+ * writes only what was changed: across game-written maps 300 is never written
+ * for the four other modes and 180 is, while for Survival it is the other way
+ * round -- 300 four times, 180 never.
  */
 export const MODES = [
   {
@@ -420,9 +447,10 @@ export const MODES = [
   {
     type: 'Survival',
     name: 'Co-op Survival',
+    fallbacks: { GameDuration: 180 },
     sections: {
       game: gameKeys(),
-      objectives: ['LifeMode', 'IndividualMaxLivesSurvival', 'MaxLivesSurvival'],
+      objectives: ['LifeMode', 'PlayerMaxLives', 'TeamMaxLives'],
       weapon: WEAPON_KEYS, spawners: SPAWNER_KEYS, holsters: HOLSTER_KEYS,
     },
   },
@@ -691,11 +719,15 @@ export function unknownKeys(ruleSet) {
  * Set or clear one setting. `undefined` (an emptied field) deletes the key so
  * the game falls back to its own default, which is the whole reason the
  * dictionaries are sparse.
+ *
+ * An empty string clears every kind but one. For a flags field it is the value
+ * "nothing ticked" -- a holster that holds nothing -- and deleting it would put
+ * the holster back to its default of everything.
  */
 export function setValue(ruleSet, key, kind, value) {
   const dict = DICT_FOR_KIND[kind];
   if (!dict) throw new Error(`Unknown rule value kind: ${kind}`);
-  if (value === undefined || value === null || value === '') delete ruleSet[dict][key];
+  if (value === undefined || value === null || (value === '' && kind !== FLAGS)) delete ruleSet[dict][key];
   else ruleSet[dict][key] = value;
   return ruleSet;
 }
@@ -718,6 +750,8 @@ function clampNumber(n, lo, hi) {
  * optional and only matters for expanding the display-only `All`.
  */
 export function parseFlags(value, options = null) {
+  // `""` is how the game writes nothing ticked; `"None"` is how this editor
+  // used to, and still reads as nothing.
   const parts = String(value ?? '').split(';').map((s) => s.trim()).filter(Boolean);
   if (parts.length === 1 && parts[0] === FLAG_NONE) return [];
   if (parts.length === 1 && parts[0] === FLAG_ALL) return options ? [...options] : [];
@@ -728,12 +762,10 @@ export function parseFlags(value, options = null) {
  * The inverse. A full selection is spelled out rather than collapsed to `All`,
  * because that is what the game itself wrote for two of two: `Spawners;Holsters`.
  *
- * The empty selection is the one guess here. `None` is an option the rules
- * screen offers on the holsters and on Allowed Weapons, so it must serialise as
- * something; `"None"` is what a set of member names joined this way would write
- * for a zero value, and it is what this returns. If a holster set to None turns
- * out not to load in game, an empty string is the other candidate and this is
- * the one line to change.
+ * Nothing ticked is an empty string. This used to write `"None"`, which was a
+ * guess; the library settled it: game-written maps carry `""` for an emptied
+ * holster 78 times and `"None"` never. `setValue` keeps the empty string for a
+ * flags field, since for one of these it is a value rather than a cleared box.
  */
 export function joinFlags(list, field = null) {
   let chosen = [...new Set(list.filter(Boolean))];
@@ -741,8 +773,7 @@ export function joinFlags(list, field = null) {
     const order = field.options;
     chosen = order.filter((o) => chosen.includes(o)).concat(chosen.filter((c) => !order.includes(c)));
   }
-  if (chosen.length) return chosen.join(';');
-  return field && !field.required ? FLAG_NONE : '';
+  return chosen.join(';');
 }
 
 /** How many settings a rule set overrides, for the panel's summary line. */
@@ -825,4 +856,105 @@ export function modeTagsFor(ruleSets, present) {
     .filter(([type]) => type === 'FreeForAll' || types.has(type))
     .filter(([type]) => type === 'Survival' || !missingRequirements(type, present).length)
     .map(([, tag]) => tag);
+}
+
+// ---------------------------------------------------------------------------
+// What an earlier OpsForge wrote that the game does not read
+// ---------------------------------------------------------------------------
+// The library read of 2026-10-08 found four things this editor used to write
+// that no game-written map has ever carried, and that the game therefore
+// almost certainly ignores -- a lives count that is never applied, a holster
+// that matches nothing:
+//
+//   - the lives counts under their asset names, IndividualMaxLivesSurvival and
+//     MaxLivesSurvival, where the game reads PlayerMaxLives and TeamMaxLives;
+//   - the life modes `Team` and `UnlimitedLives`, where it writes `TeamLives`
+//     and `Unlimited`, and `Individual`, whose spelling nobody knows -- it is
+//     the default, so the fix is to take the key out;
+//   - `None` for a holster with nothing in it, where it writes "";
+//   - a weapon spelled the way a map object spells it (`Sniper`, `Healthpack`)
+//     in a holster or Allowed Weapons, which take the rule spelling.
+//
+// Maps carrying these are in the library today. Each is found and described
+// here, and none is changed until the person says so: opening a map is not
+// the moment to rewrite it behind their back.
+
+const RENAMED_RULE_KEYS = { IndividualMaxLivesSurvival: 'PlayerMaxLives', MaxLivesSurvival: 'TeamMaxLives' };
+const RENAMED_LIFE_MODES = { Team: 'TeamLives', UnlimitedLives: 'Unlimited', Individual: undefined };
+const WEAPON_FLAG_KEYS = [...HOLSTER_KEYS, 'AllowedWeapons'];
+
+/**
+ * Every value in `ruleSets` the game is known not to read, with what it reads
+ * instead: `[{ index, name, dict, key, from, to, toKey?, why }]`. `to` of
+ * `undefined` means the key comes out; `toKey` means it is renamed.
+ */
+export function ruleRepairs(ruleSets) {
+  const out = [];
+  (ruleSets || []).forEach((rs, index) => {
+    const at = { index, name: rs.name };
+    for (const [old, now] of Object.entries(RENAMED_RULE_KEYS)) {
+      const v = rs.intValues?.[old];
+      if (v === undefined) continue;
+      out.push({ ...at, dict: 'intValues', key: old, from: v, toKey: now, to: v, why: `the game reads this as ${now}` });
+    }
+    const life = rs.enumValues?.LifeMode;
+    if (typeof life === 'string' && Object.hasOwn(RENAMED_LIFE_MODES, life)) {
+      const to = RENAMED_LIFE_MODES[life];
+      out.push({
+        ...at, dict: 'enumValues', key: 'LifeMode', from: life, to,
+        why: to ? `the game writes "${to}"` : 'Individual is the default, so the game writes nothing for it',
+      });
+    }
+    for (const key of WEAPON_FLAG_KEYS) {
+      const v = rs.flagsValues?.[key];
+      if (typeof v !== 'string') continue;
+      let to;
+      let why;
+      if (v.trim() === FLAG_NONE) {
+        to = '';
+        why = 'the game writes nothing ticked as an empty value';
+      } else {
+        const parts = v.split(';').map((p) => p.trim()).filter(Boolean);
+        const spelled = parts.map((p) => RULE_WEAPON[p] ?? p);
+        if (spelled.some((p, i) => p !== parts[i])) {
+          to = joinFlags(spelled, KEYS[key]);
+          why = 'a rule names a weapon the rules screen\'s way, and matches nothing spelled the map object\'s way';
+        }
+      }
+      if (to !== undefined && to !== v) out.push({ ...at, dict: 'flagsValues', key, from: v, to, why });
+    }
+  });
+  return out;
+}
+
+/**
+ * Apply what `ruleRepairs` found, in place. A repair whose value has changed
+ * since it was found is skipped rather than applied to something it was not
+ * about.
+ */
+export function applyRuleRepairs(ruleSets, repairs) {
+  let n = 0;
+  for (const r of repairs) {
+    const d = ruleSets?.[r.index]?.[r.dict];
+    if (!d || d[r.key] !== r.from) continue;
+    if (r.toKey) {
+      delete d[r.key];
+      if (d[r.toKey] === undefined) d[r.toKey] = r.to;
+    } else if (r.to === undefined) {
+      delete d[r.key];
+    } else {
+      d[r.key] = r.to;
+    }
+    n++;
+  }
+  return n;
+}
+
+/** One repair, the way the dialog lists it. */
+export function describeRuleRepair(r) {
+  const show = (v) => (v === '' ? 'nothing' : JSON.stringify(v));
+  const label = KEYS[r.toKey || r.key]?.label || r.key;
+  if (r.toKey) return `${r.name}: ${label} is stored as ${r.key} — ${r.why}.`;
+  if (r.to === undefined) return `${r.name}: ${label} ${show(r.from)} — ${r.why}.`;
+  return `${r.name}: ${label} ${show(r.from)} → ${show(r.to)} — ${r.why}.`;
 }

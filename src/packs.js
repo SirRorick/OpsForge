@@ -316,14 +316,18 @@ export const WEAPON_ANY = 'All';
 
 /**
  * What joins the several things one spawner may produce. Confirmed for
- * `enemyTypes` by a reference export listing twelve of them; see below.
+ * `enemyTypes` by a reference export listing twelve of them, and for
+ * `specificWeapon` by the mod.io library, where game-written maps from before
+ * OpsForge carry lists like `Handgun,SMG,Shotgun` over a thousand times.
  */
 export const LIST_SEPARATOR = ',';
 
 /**
  * `specificWeapon` -> the weapons it offers. Unrecognised names are kept rather
  * than dropped, so a weapon added by a future game update survives an edit to
- * the same spawner.
+ * the same spawner -- and so do the enemy weapons (`MinigunMounted`, `Laser`,
+ * `TankCannon`, `GolemProjectile` …) that 31 game-written spawners in the
+ * library list beside the nine.
  */
 export function parseWeapons(value) {
   const raw = String(value ?? '').trim();
@@ -334,7 +338,7 @@ export function parseWeapons(value) {
 /**
  * The inverse. Everything selected collapses back to `All` rather than being
  * spelled out, because that is what the game itself writes for a spawner with
- * no restriction, and it is the only multi-weapon value known to load.
+ * no restriction.
  */
 export function formatWeapons(list) {
   const chosen = [...new Set(list.filter(Boolean))];

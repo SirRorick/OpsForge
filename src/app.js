@@ -21,6 +21,7 @@ import {
 } from './packs.js';
 import {
   MODES, layoutFor, unknownKeys, setValue, parseFlags, joinFlags, overrideCount,
+  ruleRepairs, applyRuleRepairs, describeRuleRepair,
   describeFallback, effectiveValue, optionLabel, splitDuration, joinDuration,
   formatDuration, clampInt, outOfRange, newRuleSet, duplicateRuleSet,
   resetRuleSet, changeBaseMode, missingRequirements, modeByType, modeTagsFor, MODE_TAGS,
@@ -3104,7 +3105,7 @@ function flagsControl(rs, f, clear) {
     none.type = 'button';
     none.className = 'flagpick' + (chosen.size === 0 ? ' on' : '');
     none.textContent = 'None';
-    none.title = 'Written as "None". Each holster is independent — this one only.';
+    none.title = 'Nothing ticked — written as an empty value, as the game writes it. Each holster is independent; this one only.';
     none.onclick = () => push(new Set());
     bar.appendChild(none);
   }
@@ -5319,6 +5320,48 @@ async function loadMapText(text, sourceName) {
   }
   toast(msg, unknown.size > 0);
   $('st-file').textContent = sourceName;
+  offerRuleRepairs();
+}
+
+/**
+ * Offer to put right what an earlier OpsForge wrote into the rules that the
+ * game does not read -- a lives count under the wrong key, a holster set to
+ * "None". Asked, never done on the way in: the map is the person's, and a
+ * load that quietly rewrote it would be a decision taken for them. See
+ * `ruleRepairs` in rules.js for what is looked for and why.
+ */
+function offerRuleRepairs() {
+  const found = ruleRepairs(map.ruleSets);
+  if (!found.length) return;
+  const body = document.createElement('div');
+  const intro = document.createElement('p');
+  intro.textContent = `This map's rules have ${found.length === 1 ? 'a setting' : `${found.length} settings`} `
+    + 'written by an older OpsForge in a way the game does not read, so in the headset '
+    + `${found.length === 1 ? 'it does' : 'they do'} nothing. Fixing changes only these settings and nothing else in the map.`;
+  const list = document.createElement('ul');
+  list.className = 'repairs';
+  for (const r of found) {
+    const li = document.createElement('li');
+    li.textContent = describeRuleRepair(r);
+    list.appendChild(li);
+  }
+  body.append(intro, list);
+  openDialog({
+    title: 'Rule settings the game cannot read',
+    body,
+    wide: true,
+    actions: [
+      { label: 'Leave them as they are', ghost: true, run: () => {} },
+      {
+        label: 'Fix them',
+        run: () => {
+          const n = applyRuleRepairs(map.ruleSets, found);
+          rulesEdited();
+          toast(`Fixed ${n} rule setting${n === 1 ? '' : 's'}. Export to write them into the file.`);
+        },
+      },
+    ],
+  });
 }
 
 /**

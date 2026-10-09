@@ -101,7 +101,15 @@ function expand(v, p, exp) {
   return v.toFixed(decimals);
 }
 
-const J = JSON.stringify; // for strings only
+// For strings only. A missing one is written as null rather than handed to
+// JSON.stringify, which turns undefined into undefined -- and a template
+// literal then writes the bare word, which is not JSON. A map in the mod.io
+// library carries `"guid":undefined` from an August build of this editor, and
+// neither the game nor the editor can open it.
+const J = (v) => JSON.stringify(v === undefined ? null : v);
+
+/** The keys of a plain record that have a value -- what JSON.stringify keeps. */
+const present = (o) => Object.keys(o || {}).filter((k) => o[k] !== undefined);
 
 function vec3(v) {
   return `{"x":${f32(v.x)},"y":${f32(v.y)},"z":${f32(v.z)}}`;
@@ -118,7 +126,7 @@ function vec2i(v) {
 
 /** Plain JSON for the free-form rule-set value dictionaries. */
 function dict(o) {
-  const keys = Object.keys(o || {});
+  const keys = present(o);
   if (!keys.length) return '{}';
   return `{${keys.map((k) => `${J(k)}:${JSON.stringify(o[k])}`).join(',')}}`;
 }
@@ -171,7 +179,7 @@ function dict(o) {
 const ANCHOR_FLOAT_KEYS = new Set(['size', 'height']);
 
 function anchor(a) {
-  const fields = Object.keys(a).map((k) => {
+  const fields = present(a).map((k) => {
     const v = a[k];
     let json;
     if (Array.isArray(v)) json = JSON.stringify(v);
