@@ -21,6 +21,12 @@
 //
 // Claude Code: claude mcp add opsforge -- node C:/path/to/OpsForge/tools/mcp-server.mjs --root C:/Users/me/Maps
 //
+// `--allow-over-budget` lets the model take a map past the 700-object budget,
+// which it is otherwise refused. It is the person's answer to the question the
+// editor would have asked them, so it is a switch in the configuration they
+// wrote and not anything a tool call can reach. A map that is already over
+// the budget when it is opened is taken as given, as the editor takes it.
+//
 // Every path is resolved inside --root (default: the working directory) and
 // anything that leaves it is refused, so a model cannot be talked into reading
 // or writing elsewhere on the disk. Nothing here opens a network connection.
@@ -40,7 +46,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const src = (name) => new URL(`../src/${name}`, import.meta.url).href;
 const { parseMap, serializeMap, newMap, mapFileName, nowStamp } = await import(src('format.js'));
 const {
-  AI_TOOLS, AI_MUTATING_TOOLS, aiIndex, aiIndexText, applyAiTool, aiDocFromMap, aiDocToMap,
+  AI_TOOLS, AI_MUTATING_TOOLS, AI_OBJECT_BUDGET, aiIndex, aiIndexText, applyAiTool, aiDocFromMap, aiDocToMap,
 } = await import(src('ai.js'));
 
 const PACKAGE = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
@@ -50,6 +56,14 @@ const args = process.argv.slice(2);
 const rootArg = args.indexOf('--root');
 const ROOT = resolve(rootArg >= 0 && args[rootArg + 1] ? args[rootArg + 1] : process.cwd());
 const MAX_MAP_BYTES = 32 * 1048576;
+const ALLOW_OVER_BUDGET = args.includes('--allow-over-budget');
+
+/** The engine's document for a map, carrying the budget answer the person gave. */
+function docFor(map) {
+  const doc = aiDocFromMap(map);
+  doc.allowOverBudget = ALLOW_OVER_BUDGET || doc.objects.length > AI_OBJECT_BUDGET;
+  return doc;
+}
 
 const log = (...a) => process.stderr.write(`[opsforge-mcp] ${a.join(' ')}\n`);
 
@@ -139,7 +153,7 @@ function fileTool(name, input) {
       if (!existsSync(full)) throw new Error(`No file at ${input.path}.`);
       if (statSync(full).size > MAX_MAP_BYTES) throw new Error('That file is far too large to be a map.');
       const map = parseMap(readFileSync(full, 'utf8'));
-      open = { map, doc: aiDocFromMap(map), path: full, dirty: false };
+      open = { map, doc: docFor(map), path: full, dirty: false };
       return { opened: relative(ROOT, full), name: map.name, objects: map.mapObjects.length };
     }
     default:
@@ -151,7 +165,7 @@ async function asyncFileTool(name, input) {
   if (name === 'new_map') {
     const name_ = String(input.name || '').trim().slice(0, 80) || 'New Map';
     const map = await newMap({ name: name_, author: String(input.author || '').slice(0, 80) });
-    open = { map, doc: aiDocFromMap(map), path: null, dirty: true };
+    open = { map, doc: docFor(map), path: null, dirty: true };
     return { created: map.name, guid: map.guid, note: 'Not on disk yet — save_map writes it.' };
   }
   if (name === 'save_map') {
@@ -173,7 +187,7 @@ async function asyncFileTool(name, input) {
     // The saved text is now the source, so what was written is what the next
     // untouched-object passthrough copies.
     o.map = parseMap(text);
-    o.doc = aiDocFromMap(o.map);
+    o.doc = docFor(o.map);
     return { saved: relative(ROOT, full), bytes: Buffer.byteLength(text), objects: o.map.mapObjects.length, note: 'Object ids were renumbered in file order.' };
   }
   return null;

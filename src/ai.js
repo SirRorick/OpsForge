@@ -22,7 +22,10 @@
 // **The rules.** A model is held to what a person is held to, and in two places
 // to a little more. A person may place an object nobody will see and may go
 // past the object budget, after the editor has said so and they have said they
-// know; a model cannot answer the question, so for it both are refusals. Every
+// know; a model cannot answer the question, so for it both are refusals. The
+// person can answer that one on its behalf: `doc.allowOverBudget` is set only by
+// whoever built the document -- the editor's session override, or the MCP
+// server's command line -- and no tool can set it. Every
 // call is all or nothing — it validates everything it was asked to do before
 // changing anything — so a half-applied batch is never left on the map, and
 // in the browser each call is one undo step.
@@ -280,7 +283,8 @@ export function aiIndexText() {
     '  the underside above the floor, default 0) and the tool places the origin for you.',
     '',
     '## Rules the editor enforces',
-    `- At most ${AI_OBJECT_BUDGET} objects. Past that the headset's frame rate drops; the tools refuse to go over.`,
+    `- About ${AI_OBJECT_BUDGET} objects. Past that the headset's frame rate drops, and the tools refuse to go over unless the`,
+    '  person has allowed it (get_map reports `over_budget_allowed`). Even then, prefer fewer, larger pieces.',
     `- The game draws a ${AI_PLAYABLE_HALF * 2} × ${AI_PLAYABLE_HALF * 2} m square centred on the origin and nothing outside it.`,
     '  An object entirely outside that square is refused.',
     '- Enemy spawns stay on the ground: the game delivers bots to the floor under the pad, so the tools hold',
@@ -856,7 +860,10 @@ function getMap(doc) {
   }
   const present = new Set(doc.objects.map((o) => o.type));
   const n = doc.objects.length;
-  if (n > AI_OBJECT_BUDGET) warnings.push(`${n} objects is over the ${AI_OBJECT_BUDGET} budget; the headset's frame rate will suffer.`);
+  if (n > AI_OBJECT_BUDGET) {
+    warnings.push(`${n} objects is over the ${AI_OBJECT_BUDGET} budget; the headset's frame rate will suffer`
+      + (doc.allowOverBudget ? ' (the person has allowed going over).' : '.'));
+  }
   if (outside.length) warnings.push(`Objects entirely outside the playable square (the headset will not draw them): ${outside.join(', ')}.`);
   if (floating.length) warnings.push(`Enemy spawns off the ground: ${floating.join(', ')}.`);
   if (ovals.length) warnings.push(`Cylinders stretched oval, which the game draws round — give each equal x and z: ${ovals.join(', ')}.`);
@@ -869,7 +876,10 @@ function getMap(doc) {
     name: doc.name,
     author: doc.author,
     arena_m: doc.bounds,
-    objects: { count: n, budget: AI_OBJECT_BUDGET, remaining: Math.max(0, AI_OBJECT_BUDGET - n) },
+    objects: {
+      count: n, budget: AI_OBJECT_BUDGET, remaining: Math.max(0, AI_OBJECT_BUDGET - n),
+      over_budget_allowed: !!doc.allowOverBudget,
+    },
     ...(lo ? { extent_m: { min: vec(lo), max: vec(hi) } } : {}),
     by_key: byKey,
     groups,
@@ -936,10 +946,17 @@ function addObjects(doc, input, changes) {
   if (!Array.isArray(specs) || !specs.length) fail('objects must be a non-empty list.');
   if (specs.length > MAX_BATCH) fail(`At most ${MAX_BATCH} objects per call.`);
   const after = doc.objects.length + specs.length;
-  if (after > AI_OBJECT_BUDGET) {
-    fail(`That would make ${after} objects; the budget is ${AI_OBJECT_BUDGET} and ${Math.max(0, AI_OBJECT_BUDGET - doc.objects.length)} remain. Use fewer, larger pieces.`);
+  if (after > AI_OBJECT_BUDGET && !doc.allowOverBudget) {
+    fail(`That would make ${after} objects; the budget is ${AI_OBJECT_BUDGET} and ${Math.max(0, AI_OBJECT_BUDGET - doc.objects.length)} remain. `
+      + 'Use fewer, larger pieces -- stretch a solid box or wall rather than tiling small ones. If the person wants to go '
+      + 'past the budget anyway, they can allow it: in the editor, under Connection in the assistant panel; for the '
+      + 'MCP server, with --allow-over-budget.');
   }
   const notes = [];
+  if (after > AI_OBJECT_BUDGET) {
+    notes.push(`The map is now ${after} objects, past the ${AI_OBJECT_BUDGET} a headset comfortably draws. The person has `
+      + 'allowed this, but the frame rate will drop where the most is in view; prefer fewer, larger pieces.');
+  }
   const built = specs.map((spec, i) => buildObject(spec, `objects[${i}]`, notes));
   const group = input.group && built.length > 1 ? newGroupId(doc) : null;
   const added = built.map(({ obj }) => {

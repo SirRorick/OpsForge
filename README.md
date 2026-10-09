@@ -463,9 +463,14 @@ and change rule sets, and save prefabs. It is held to the editor's rules:
   remeasures them from the library icons.)
 - **The scale figure is not its to place**: it is the editor's own and never
   part of a map.
-- It cannot go past the **700-object budget** or put anything **entirely outside
-  the 60 × 60 m square** — where you would be warned, it is refused, because it
-  cannot answer the warning.
+- It cannot put anything **entirely outside the 60 × 60 m square** — where you
+  would be warned, it is refused, because it cannot answer the warning.
+- It stops at the **700-object budget** for the same reason, unless you answer
+  for it: tick **Let the assistant go past 700 objects** under Connection. That
+  is the same session switch as the editor's own *I know what I am doing*, so
+  either one lets both of you past, and a map that opens already over 700 is
+  taken as given. Past the line the assistant is told, rather than refused, and
+  the switch is forgotten when the tab closes.
 - **Enemy spawns stay on the ground**, as they do for you.
 - **Locked and hidden objects are yours.** It can see them and cannot change them.
 - Every request it makes is checked in full before anything changes, and **each
@@ -503,6 +508,8 @@ every rule setting — as its instructions when it connects, and as the
 `opsforge://guide` resource. It adds `open_map`, `new_map`, `save_map` and
 `list_map_files` to the actions above; every path stays inside the `--root`
 folder. Saved maps are byte-faithful exactly as exports from the editor are.
+Add `--allow-over-budget` to the arguments to let the model take a map past
+700 objects; without it, it is refused there, as it is in the editor.
 
 ## One map, several venues
 

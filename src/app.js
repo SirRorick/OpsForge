@@ -101,6 +101,16 @@ let placingLabel = null;    // set while a library pick-up is following the curs
   wireAssistant(assistantHost());
   wireCommunityLibrary();
   showBuild();
+  $('ai-over-budget').onchange = (e) => {
+    budgetOverride = e.target.checked;
+    // Back on with the map still over the line is the map over the line, and
+    // the next object placed should not ask about a crossing already made.
+    budgetWarned = vp.objects.length > OBJECT_BUDGET;
+    refreshBudget();
+    toast(budgetOverride
+      ? `Object guide off for this session. The assistant may now go past ${OBJECT_BUDGET} objects.`
+      : `Object guide back on. The assistant is held to ${OBJECT_BUDGET} objects again.`);
+  };
   await loadNavCloud();
   resize();
   addEventListener('resize', resize);
@@ -1394,6 +1404,10 @@ function aiSnapshot() {
     objects,
     nextId: Math.max(vp.peekNextId(), highest + 1),
     mintGroup: () => `g${groupSeq++}`,
+    // The person's answer to the budget question, which a model cannot give.
+    // The same session override the dialog's "I know what I am doing" sets,
+    // so there is one switch for the map and not one per author.
+    allowOverBudget: budgetOverride,
   };
 }
 
@@ -6764,6 +6778,8 @@ function refreshBudget() {
   fill.style.backgroundColor = budgetOverride ? '' : budgetColour(ratio);
   el.classList.toggle('free', budgetOverride);
   el.classList.toggle('over', !budgetOverride && over);
+  const aiBox = $('ai-over-budget');
+  if (aiBox) aiBox.checked = budgetOverride;
   el.title = budgetOverride
     ? `${n} objects. The ${OBJECT_BUDGET} object guide is off for this session.`
     : over
