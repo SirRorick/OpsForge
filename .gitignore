@@ -27,9 +27,16 @@ dist/
 # Local working directories, kept on the machine.
 test/
 
+# Licensing drafts and correspondence — kept on the machine, not published.
+_doc/
+
 # Local development notes — kept on the machine, not published.
 CLAUDE.md
 
 # Security audits and their remediation notes — kept on the machine, not
 # published.
 docs/security/
+
+# What `vercel link` writes beside a deploy: a short-lived OIDC token. Never committed.
+.env
+.env.local
