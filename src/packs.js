@@ -1547,6 +1547,9 @@ export const BUILTIN_PACKS = [
       size: [1, 1, 0.057], pivot: "center", rotationAxes: "xyz", floor: false, facing: "z",
       color: "#8FA6B8", defaultScale: [1, 1, 1], model: "CustomImage",
       image: { prop: "modId", inset: 0.064 },
+      // With no icon there is nothing to measure colours from (looks.js), so
+      // the words are all the assistant is told: what it shows is the image.
+      look: "a thin square picture frame; what it shows is the mod.io image chosen for it, and it is empty until one is",
       // The game's sprite atlases carry no icon for it; the library draws the
       // stand-in frame instead, as it does for any entry without one.
       noIcon: "the game ships no icon for the custom image frame" },

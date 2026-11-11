@@ -361,13 +361,16 @@ export function validatePrefab(doc, lookup) {
     const def = lookup(o.type, given);
     if (!def || def.unknown) bad(`${at} is "${o.type}", which is not a piece the game has.`);
     if (def.editorOnly) bad(`${at} is the editor's own ${def.label} and cannot be shared.`);
-    // Props: only the keys the entry itself carries, each a short string or a
-    // boolean, exactly as the editor writes them.
+    // Props: only the keys the entry itself carries, each a short string, a
+    // boolean, or -- where the catalog's own value is a number, as a custom
+    // image's mod.io id is -- a whole number, exactly as the editor writes them.
     const props = {};
     for (const key of Object.keys(def.props || {})) {
       if (!Object.prototype.hasOwnProperty.call(given, key)) continue;
       const v = given[key];
-      if (typeof v === 'boolean') props[key] = v;
+      if (typeof def.props[key] === 'number') {
+        if (Number.isSafeInteger(v) && v >= 0 && v <= 2_147_483_647) props[key] = v;
+      } else if (typeof v === 'boolean') props[key] = v;
       else if (typeof v === 'string') props[key] = cleanText(v, LIMITS.text);
     }
     const p = vecOf(o.p, 3, `${at}'s position`);
