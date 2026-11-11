@@ -154,17 +154,47 @@ const monthOf = (ms) => new Date(ms).toISOString().slice(0, 7);
  * cause a write by themselves, so a request that was refused, or changed
  * nothing, costs nothing. A commit that loses the race re-reads the document
  * and replays this request's writes onto it, up to four times.
+ *
+ * **The version a write is made over is the Blob API's ETag, never a
+ * download's.** A download comes through the CDN, and its ETag is not the one
+ * the API checks `x-if-match` against: on the live store every conditional
+ * write made over a download's ETag was refused with 412, so once the first
+ * share had created the document nothing could be written to it again — every
+ * share and every admin sign-in ended "The library is busy". So a read that
+ * may be written over asks the API for the ETag (`head`) *first* and downloads
+ * second. A write landing in between leaves the bytes newer than the ETag and
+ * the put is refused and replayed, which is the safe way round; and the size
+ * the API reports is checked against the download, so bytes older than the
+ * ETag (a cache that did not hear `cache=0`) are never written over either.
+ * A read through the cache is never written over at all: committing one reads
+ * the document again, properly, and replays onto that.
  */
 export function docKv(store, { pathname = 'library/state.json', soft = () => false } = {}) {
-  const load = async (fresh) => {
-    const got = await store.get(pathname, { fresh });
-    if (!got) return { etag: null, doc: { format: 'opsforge-library', version: 1, kv: {}, ops: {} } };
-    let doc;
-    try { doc = JSON.parse(Buffer.from(got.bytes).toString('utf8')); } catch {
+  const empty = () => ({ format: 'opsforge-library', version: 1, kv: {}, ops: {} });
+  const parse = (got) => {
+    try { return JSON.parse(Buffer.from(got.bytes).toString('utf8')); } catch {
       // Never write over a document that cannot be read; somebody needs to look at it.
       throw new Error(`${pathname} is not valid JSON`);
     }
-    return { etag: got.etag, doc };
+  };
+  /** `sure` is whether `etag` is one a conditional write will be checked against. */
+  const load = async (fresh) => {
+    if (!fresh || !store.head) {
+      const got = await store.get(pathname, { fresh });
+      return { etag: got ? got.etag : null, sure: !store.head, doc: got ? parse(got) : empty() };
+    }
+    for (let tries = 0; tries < 3; tries++) {
+      const meta = await store.head(pathname);
+      const got = await store.get(pathname, { fresh: true });
+      if (!meta && !got) return { etag: null, sure: true, doc: empty() };
+      if (meta && got && (!Number.isFinite(meta.size) || got.bytes.length === meta.size)) {
+        noteEtags(got.etag, meta.etag);
+        return { etag: meta.etag || got.etag, sure: true, doc: parse(got) };
+      }
+      // The API and the download disagree about whether it exists, or how big
+      // it is: one of them is looking at a write in flight. Ask both again.
+    }
+    throw new Error(`${pathname}: the Blob API and a fresh download of it disagree`);
   };
 
   return {
@@ -177,6 +207,12 @@ export function docKv(store, { pathname = 'library/state.json', soft = () => fal
       const log = [];
       let spent = 0;
       const record = (args) => { if (WRITES.has(String(args[0]).toUpperCase())) log.push(args); };
+      const reread = async () => {
+        snap = await load(true);
+        mem = memoryKv(now, decodeKv(snap.doc.kv));
+        before = firm(mem.data);
+        for (const args of log) await mem.cmd(...args);
+      };
       return {
         kind: store.kind,
         async cmd(...args) { record(args); return mem.cmd(...args); },
@@ -184,6 +220,8 @@ export function docKv(store, { pathname = 'library/state.json', soft = () => fal
         spend(n) { spent += n; },
         budget() { return { used: Number(snap.doc.ops?.[monthOf(now())]) || 0 }; },
         async commit() {
+          if (firm(mem.data) === before) return false;
+          if (!snap.sure) await reread();
           for (let attempt = 1; attempt <= 4; attempt++) {
             if (firm(mem.data) === before) return false;
             const month = monthOf(now());
@@ -198,10 +236,7 @@ export function docKv(store, { pathname = 'library/state.json', soft = () => fal
             } catch (err) {
               if (!(err instanceof StoreConflict) || attempt === 4) throw err;
             }
-            snap = await load(true);
-            mem = memoryKv(now, decodeKv(snap.doc.kv));
-            before = firm(mem.data);
-            for (const args of log) await mem.cmd(...args);
+            await reread();
           }
           return false;
         },
@@ -210,13 +245,21 @@ export function docKv(store, { pathname = 'library/state.json', soft = () => fal
   };
 }
 
+/** Say once, in the function's log, that the CDN's ETag is not the API's — the reason for `head`. */
+let etagsNoted = false;
+function noteEtags(download, api) {
+  if (etagsNoted || !download || !api || download === api) return;
+  etagsNoted = true;
+  console.warn(`library: a download's ETag (${download.slice(0, 80)}) is not the Blob API's (${api.slice(0, 80)}); writes go over the API's.`);
+}
+
 // -- the store ----------------------------------------------------------------------
 
 const BLOB_API = 'https://vercel.com/api/blob';
 const BLOB_API_VERSION = '13'; // what @vercel/blob 2.8 sends
 
 /**
- * A private Vercel Blob store over HTTP — the four calls the library needs.
+ * A private Vercel Blob store over HTTP — the five calls the library needs.
  * Nothing in a private store is reachable without a credential, so the
  * library's files are handed out by the function (`/api/file/...`) and its
  * records cannot be read by anybody who guesses an address.
@@ -313,13 +356,36 @@ export function blobStore(env) {
       });
       if (!res.ok) throw await failure(res, 'a delete');
     },
+    /**
+     * What the Blob API itself says about a blob — the ETag a conditional
+     * write is checked against, and its size — or null if there is none. A
+     * read, not an upload: it spends none of the month's allowance.
+     */
+    async head(pathname) {
+      const res = await fetch(`${BLOB_API}/?${new URLSearchParams({ url: urlOf(pathname) })}`, {
+        headers: api(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        const err = await failure(res, 'a metadata read');
+        if (res.status === 404 || err.code === 'not_found') return null;
+        throw err;
+      }
+      const out = await res.json();
+      return { etag: String(out?.etag || ''), size: Number(out?.size) };
+    },
   };
 }
 
-/** The same store in memory, with ETags and random suffixes, and a count of what it was asked. */
-export function memoryStore() {
+/**
+ * The same store in memory, with ETags and random suffixes, and a count of what
+ * it was asked. `download(blob)` stands in for the CDN in front of a real
+ * store: it is handed what a read would return and may change it — another
+ * ETag, older bytes — the way the CDN does.
+ */
+export function memoryStore({ download = (b) => b } = {}) {
   const blobs = new Map(); // pathname -> { bytes, contentType, etag }
-  const stats = { puts: 0, freshReads: 0 };
+  const stats = { puts: 0, freshReads: 0, heads: 0 };
   let n = 0;
   return {
     kind: 'memory',
@@ -344,7 +410,12 @@ export function memoryStore() {
     async get(pathname, { fresh = false } = {}) {
       if (fresh) stats.freshReads++;
       const b = blobs.get(pathname);
-      return b ? { ...b, bytes: Buffer.from(b.bytes) } : null;
+      return b ? download({ ...b, bytes: Buffer.from(b.bytes) }, pathname) : null;
+    },
+    async head(pathname) {
+      stats.heads++;
+      const b = blobs.get(pathname);
+      return b ? { etag: b.etag, size: b.bytes.length } : null;
     },
     async del(pathnames) { for (const p of pathnames) blobs.delete(p); },
     count(prefix = '') { return [...blobs.keys()].filter((k) => k.startsWith(prefix)).length; },
