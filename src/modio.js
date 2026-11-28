@@ -167,11 +167,22 @@ async function modioRequest(path, { method = 'GET', token, params, body } = {}) 
   return res.status === 204 ? null : res.json();
 }
 
+/**
+ * The tags that mark a mod as something other than a map. They are the
+ * game's own tag options on mod.io (`GET /games/11054/tags`, read 2026-11-28):
+ * maps carry only their mode tags, and every other kind of content carries one
+ * of these. A map library hides all of them.
+ */
+export const MODIO_NON_MAP_TAGS = ['ImageObject', 'WeaponVideoTooltip', 'PlayerSkin', 'Scenario', 'VFX Themes'];
+
+/** Whether a mod is a map, by the absence of every non-map tag. */
+export function modioIsMap(mod) {
+  return !mod?.tags?.some((t) => MODIO_NON_MAP_TAGS.includes(t?.name));
+}
+
 export async function modioSearch(query, offset = 0) {
   return modioRequest(`/games/${MODIO_GAME_ID}/mods`, {
-    // `ImageObject` is the "Map Objects - Images" tag — standalone images
-    // uploaded as map objects, not maps, and out of place in a map library.
-    params: { _q: query || undefined, _sort: '-popular', _limit: 20, _offset: offset, 'tags-not-in': 'ImageObject' },
+    params: { _q: query || undefined, _sort: '-popular', _limit: 20, _offset: offset, 'tags-not-in': MODIO_NON_MAP_TAGS.join(',') },
   });
 }
 
