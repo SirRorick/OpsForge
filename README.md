@@ -531,6 +531,20 @@ Changes land in the editor as they happen, and each one is a single Undo,
 exactly as with a key. Prefabs are downloaded by the browser as usual. Claude
 never exports: look the map over and **Export** it yourself.
 
+**If Claude says the port is already in use.** The link listens on port 47615,
+and only one program can hold it. Claude Desktop sometimes starts the
+extension twice; from version 1.1.0 of OpsForge.mcpb the second copy hands its
+work to the first and takes over if the first stops, so this sorts itself out.
+If the message stays, an older copy of the extension or some other program has
+the port:
+
+- Quit Claude Desktop completely, not just its window: on Windows, right-click
+  its icon by the clock and choose **Quit**; on a Mac, **Claude → Quit**.
+- Make sure OpsForge is installed once: under **Settings → Extensions**, and
+  not also in `claude_desktop_config.json` or in another app such as Claude Code.
+- Download the current **OpsForge.mcpb** from the AI panel, install it over the
+  old one, and open Claude Desktop again.
+
 The link runs on your computer and nowhere else: the editor tab talks to the
 extension over `127.0.0.1`, and the extension answers only the OpsForge editor
 itself or a copy served on your own machine. A copy hosted elsewhere is added

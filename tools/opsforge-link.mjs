@@ -40,7 +40,7 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { AI_TOOLS, AI_MUTATING_TOOLS, aiIndex, aiIndexText } from '../src/ai.js';
 
-const LINK_VERSION = '1.0.0';
+const LINK_VERSION = '1.1.0';
 const LINK_PROTOCOL = 1;
 const LINK_EDITOR_URL = 'https://opsforge.roricktech.com';
 const LINK_PORT = Number(process.env.OPSFORGE_LINK_PORT) || 47615;   // LINK_PORT in src/link.js
@@ -232,20 +232,113 @@ export async function handleLinkRequest(req, res) {
   return sendJson(res, 404, { error: 'not found' });
 }
 
+// -- more than one copy ----------------------------------------------------------
+// Claude Desktop can start this server twice (a duplicate install, a copy still
+// running in the system tray, Claude Code configured with it too), and only one
+// process can hold the port. The tab links to whichever holds it, but the app
+// may send its calls to the other. So the copy that finds the port taken by
+// another OpsForge link hands its calls to that copy over loopback (a relay),
+// and keeps trying the port, taking it over if the holder goes away. Which copy
+// the app talks to stops mattering, and nothing has to be killed by hand.
+//
+// /whoami and /relay are for this process's own siblings, never for a page: no
+// `Origin` (a browser always sends one on these requests), no
+// `Sec-Fetch-Site`, a loopback `Host`, and a header a page could only send
+// after a preflight this server refuses. Anything that passes is a program on
+// this computer, which could do far more than ask for a map edit anyway.
+
+const LINK_RELAY_HEADER = 'x-opsforge-link-relay';
+const LINK_RETRY_LISTEN_MS = 3000;
+let linkRole = 'starting';   // 'primary' holds the port, 'relay' forwards to the copy that does
+
+function linkSiblingRequest(req) {
+  return linkHostAllowed(req.headers.host) && !req.headers.origin && !req.headers['sec-fetch-site']
+    && req.headers[LINK_RELAY_HEADER] === '1';
+}
+
+async function handleSiblingRequest(req, res, url) {
+  if (req.method === 'GET' && url.pathname === '/whoami') {
+    return sendJson(res, 200, { app: 'opsforge-link', protocol: LINK_PROTOCOL, version: LINK_VERSION, linked: tabAlive() });
+  }
+  if (req.method === 'POST' && url.pathname === '/relay') {
+    let body;
+    try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'bad request' }); }
+    const r = await callLinkTool(String(body.name || ''), body.input && typeof body.input === 'object' ? body.input : {}, { local: true });
+    return sendJson(res, 200, r);
+  }
+  return sendJson(res, 404, { error: 'not found' });
+}
+
+async function askSibling(port, path, body) {
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { [LINK_RELAY_HEADER]: '1', ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(body ? LINK_CALL_MS + 5000 : 3000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+let linkServerPort = LINK_PORT;
+
+/** Hand a call to the copy holding the port. */
+async function relayCall(name, input) {
+  try {
+    const r = await askSibling(linkServerPort, '/relay', { name, input });
+    if (r && typeof r === 'object' && r.result) return r;
+    throw new Error('no answer');
+  } catch {
+    return {
+      ok: false,
+      result: { error: 'Another copy of the OpsForge link was holding the connection to the editor and has stopped answering. '
+        + 'This copy takes over within a few seconds: wait a moment and try again.' },
+    };
+  }
+}
+
 export function startLinkServer(port = LINK_PORT) {
+  linkServerPort = port;
   const server = createServer((req, res) => {
-    handleLinkRequest(req, res).catch((err) => {
+    const url = new URL(req.url, `http://127.0.0.1:${port}`);
+    const handled = linkSiblingRequest(req) ? handleSiblingRequest(req, res, url) : handleLinkRequest(req, res);
+    handled.catch((err) => {
       linkLog('request failed:', err.message);
       sendJson(res, 500, { error: 'internal' });
     });
   });
-  server.on('error', (err) => {
-    linkDown = err.code === 'EADDRINUSE'
-      ? `Port ${port} on this computer is already taken, most likely by another copy of the OpsForge link running in a different app. Close the other one, then restart this app.`
-      : `The OpsForge link could not start: ${err.message}`;
-    linkLog(linkDown);
+  let retry = null;
+  const tryListen = () => { retry = null; server.listen(port, '127.0.0.1'); };
+  server.on('listening', () => {
+    const was = linkRole;
+    linkRole = 'primary';
+    linkDown = null;
+    linkLog(was === 'relay' ? `took over 127.0.0.1:${port}; listening` : `listening on 127.0.0.1:${port}`);
   });
-  server.listen(port, '127.0.0.1', () => linkLog(`listening on 127.0.0.1:${port}`));
+  server.on('error', async (err) => {
+    if (err.code !== 'EADDRINUSE') {
+      linkDown = `The OpsForge link could not start: ${err.message}`;
+      linkLog(linkDown);
+      return;
+    }
+    let sibling = null;
+    try { sibling = await askSibling(port, '/whoami'); } catch { /* not one of us, or too old to say */ }
+    if (sibling?.app === 'opsforge-link') {
+      if (linkRole !== 'relay') linkLog(`port ${port} is held by another copy of the OpsForge link (${sibling.version}); relaying through it`);
+      linkRole = 'relay';
+      linkDown = null;
+    } else {
+      linkRole = 'down';
+      linkDown = `Port ${port} on this computer is taken by another program, or by an older copy of the OpsForge link. `
+        + 'Ask the person to quit Claude Desktop completely (on Windows, right-click its icon by the clock and choose Quit; '
+        + 'on a Mac, Claude → Quit), make sure OpsForge is installed only once (Settings → Extensions, and not also in '
+        + 'claude_desktop_config.json or another app), install the latest OpsForge.mcpb, and open Claude Desktop again. '
+        + 'This copy takes the port by itself as soon as it is free.';
+      linkLog(linkDown);
+    }
+    if (!retry) retry = setTimeout(tryListen, LINK_RETRY_LISTEN_MS);
+  });
+  tryListen();
   return server;
 }
 
@@ -265,8 +358,10 @@ const LINK_TOOLS = [
 ];
 const LINK_ALL_TOOLS = [...LINK_TOOLS, ...AI_TOOLS];
 
-async function callLinkTool(name, input) {
+async function callLinkTool(name, input, { local = false } = {}) {
   if (name === 'get_editor_guide') return { ok: true, result: { text: aiIndexText() } };
+  // A copy that does not hold the port asks the one that does.
+  if (!local && linkRole === 'relay') return relayCall(name, input);
   if (name === 'get_link_status') {
     return {
       ok: true,
