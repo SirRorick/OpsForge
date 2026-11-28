@@ -28,7 +28,8 @@ import {
   objectWeapon,
   INT, BOOL, ENUM, FLAGS,
 } from './rules.js';
-import { parseScenario, checkScenario } from './scenario.js';
+import { createScenarioWorkspace } from './scenarioui.js';
+import { openSkinDialog } from './skinui.js';
 import {
   newProject, newLayer, rebaseLayers, projectVariants, venueMapName, duplicateName, droppedTemplateWalls,
   writeProjectArchive, readProjectArchive, projectFileName, identifyObjects, nextObjectId,
@@ -98,6 +99,7 @@ let placingLabel = null;    // set while a library pick-up is following the curs
   wireBrand();
   wirePrefabTool();
   wirePreviews();
+  wireManagerTab();
   wirePreviewButton();
   wireInspector();
   wireKeyboard();
@@ -2554,8 +2556,9 @@ function wireMessageRows(mesh) {
 
 const IMAGE_ACCOUNT_NOTE = 'A headset shows a custom image only if it is in your organisation\'s Custom Images '
   + 'in the Spatial Ops Manager, and the Manager adds only images it uploads itself. Upload there, then pick the '
-  + 'image here under My images. Headsets outside an organisation show no custom images. The map only points at '
-  + 'the picture, which is its own public entry on mod.io.';
+  + 'image here: under My images when signed in to the mod.io account the Manager uses (its Steam account on Meta '
+  + 'Quest), or under Library or By id from any account. Headsets outside an organisation show no custom images. '
+  + 'The map only points at the picture, which is its own public entry on mod.io.';
 
 /** A mod id as the row and the picker read it: a positive integer, or 0. */
 function imageIdOf(value) {
@@ -4645,7 +4648,8 @@ async function importProjectFile(file) {
 
 async function importProjectBuffer(buffer, sourceName) {
   try {
-    const { mapText, ids, editor, layers, templateWalls } = await readProjectArchive(buffer);
+    const { mapText, ids, editor, layers, templateWalls, scenarios } = await readProjectArchive(buffer);
+    scenarioWs?.loadProjectScenarios(scenarios);
     await loadMapText(mapText, sourceName);
     applyProjectIds(ids);
     applyEditorState(editor);
@@ -4696,7 +4700,7 @@ async function writeProjectFile() {
     // `mapObjects` off the viewport and stamps `editedTime`.
     currentMapText();
 
-    const blob = await writeProjectArchive(project, { editor: editorState() });
+    const blob = await writeProjectArchive(project, { editor: editorState(), scenarios: scenarioWs?.projectScenarios() || [] });
     const name = projectFileName(map.name);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -7517,21 +7521,6 @@ function wireAutosave() {
     refreshLayerPicker();
   };
 
-  $('b-scenario').onclick = () => $('scenariopick').click();
-  $('scenariopick').onchange = async (e) => {
-    const f = e.target.files[0];
-    e.target.value = '';
-    if (!f) return;
-    try {
-      loadedScenario = parseScenario(await f.text());
-    } catch (err) {
-      loadedScenario = null;
-      refreshScenario();
-      return toast(`${f.name}: ${err.message}`);
-    }
-    refreshScenario();
-  };
-
   $('cp-save').onclick = () => {
     const entry = takeCheckpoint('manual', true);
     toast(entry ? 'Checkpoint taken.' : 'Nothing has changed since the last checkpoint.');
@@ -7668,7 +7657,7 @@ async function saveProjectAutosave() {
   try {
     if (!project?.layers.length) return void localStorage.removeItem(PROJECT_AUTOSAVE_KEY);
     const bytes = new Uint8Array(
-      await (await writeProjectArchive(project, { editor: editorState() })).arrayBuffer()
+      await (await writeProjectArchive(project, { editor: editorState(), scenarios: scenarioWs?.projectScenarios() || [] })).arrayBuffer()
     );
     let binary = '';
     for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
@@ -8147,57 +8136,44 @@ function refreshAll() {
   $('b-redo').disabled = !redoStack.length;
 }
 
-// -- scenario check -----------------------------------------------------------
-// A scenario file opened from disk and checked against the map as it stands.
-// Read from the meshes, not map.mapObjects, which is only as fresh as the last
-// export; the editor's own scale figure is no part of any map.
+// -- the Manager tab -----------------------------------------------------------
+// Scenarios and player skins, both Spatial Ops 1.7 and both the Manager's
+// business more than the map's. scenarioui.js and skinui.js own them; this
+// hands them what app.js owns. The scenario's fit is read from the meshes,
+// not map.mapObjects, which is only as fresh as the last export; the
+// editor's own scale figure is no part of any map.
 
-let loadedScenario = null;
+let scenarioWs = null;
 
-const SCENARIO_MODE_NAMES = {
-  FreeForAll: 'Free For All', TeamDeathMatch: 'Team Deathmatch', CaptureTheFlag: 'Capture The Flag',
-  Domination: 'Domination', Survival: 'Co-op Survival',
-};
+const managerDeps = () => ({
+  $, openDialog, closeDialog, toast, downloadBlob,
+  openSignInDialog: (then, why) => openSignInDialog(then, why),
+  mapObjects: () => vp.objects
+    .filter((m) => !m.userData.def.editorOnly)
+    .map((m) => ({ type: m.userData.def.type, props: m.userData.props || {} })),
+  captureMapImage: () => vp.captureMapImage(),
+  chooseImage: (done) => {
+    const input = $('logopick');
+    input.onchange = () => {
+      const f = input.files?.[0];
+      input.value = '';
+      if (!f) return;
+      if (!IMAGE_TYPES[f.type]) { toast('Only PNG and JPEG pictures can be used.', true); return; }
+      if (f.size > IMAGE_MAX_BYTES) { toast('That picture is over the 8 MB mod.io allows.', true); return; }
+      done(f);
+    };
+    input.click();
+  },
+  onProjectChange: () => {},
+});
+
+function wireManagerTab() {
+  scenarioWs = createScenarioWorkspace(managerDeps());
+  $('b-skins').onclick = () => openSkinDialog(managerDeps());
+}
 
 function refreshScenario() {
-  const host = $('scenario-result');
-  if (!host) return;
-  host.replaceChildren();
-  if (!loadedScenario) return;
-  const objects = vp.objects
-    .filter((m) => !m.userData.def.editorOnly)
-    .map((m) => ({ type: m.userData.def.type, props: m.userData.props || {} }));
-  const r = checkScenario(loadedScenario, objects);
-  const line = (cls, text) => {
-    const d = document.createElement('div');
-    d.className = cls;
-    d.textContent = text;
-    host.append(d);
-    return d;
-  };
-  line('sc-head ' + (r.fits ? 'ok' : 'bad'), r.fits
-    ? `${r.name} fits this map.`
-    : `${r.name} does not fit this map yet: the Manager would not offer it.`);
-  for (const m of r.modes) {
-    if (!r.sectioned && !m.playable) continue;
-    const name = SCENARIO_MODE_NAMES[m.mode] || m.mode;
-    line('sc-mode ' + (m.fits ? 'ok' : 'bad'), `${m.fits ? '✓' : '✗'} ${name}`);
-    if (!m.playable) line('sc-line', `The map cannot play it: it needs ${m.missing.join(', ')}.`);
-    for (const l of m.labels) {
-      if (l.count) line('sc-line', `"${l.label}" on ${l.count} object${l.count === 1 ? '' : 's'}`);
-      else if (l.dropped) line('sc-line bad', `"${l.label}" is only on objects ${name} drops when it loads the map`);
-      else line('sc-line bad', `"${l.label}" is on no object. Labels match exactly, capitals included.`);
-    }
-    if (m.playable && !m.labels.length) line('sc-line', 'Places no bots around labels.');
-  }
-  if (!r.sectioned) line('sc-line', 'The file has no mode sections, so it runs in whichever mode is played.');
-  const clear = document.createElement('button');
-  clear.className = 'btn ghost';
-  clear.type = 'button';
-  clear.style.marginTop = '6px';
-  clear.textContent = 'Close';
-  clear.onclick = () => { loadedScenario = null; refreshScenario(); };
-  host.append(clear);
+  scenarioWs?.refresh();
 }
 
 function refreshStatus() {

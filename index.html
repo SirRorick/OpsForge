@@ -246,10 +246,10 @@ label.sw + .pswitch{margin-left:9px}
 .row.on .g{color:#fff}
 
 /* ---------- inspector tabs ---------- */
-#insp-tabs{display:grid;grid-template-columns:repeat(4,1fr);flex:none;
+#insp-tabs{display:grid;grid-template-columns:repeat(5,auto);flex:none;
   border-bottom:1px solid var(--line);background:var(--panel)}
 .itab{background:transparent;border:0;border-bottom:2px solid transparent;padding:9px 4px 7px;
-  cursor:pointer;font-family:var(--hud);font-size:12.5px;font-weight:600;letter-spacing:.13em;
+  cursor:pointer;font-family:var(--hud);font-size:12.5px;font-weight:600;letter-spacing:.08em;
   text-transform:uppercase;color:var(--faint)}
 .itab:hover{color:var(--dim);background:var(--panel2)}
 .itab.on{color:var(--accent);border-bottom-color:var(--accent)}
@@ -597,12 +597,93 @@ html.previewing #toast{bottom:64px}
 .dlg .field .hint{margin:4px 0 0;grid-column:2;font-size:10.5px;line-height:1.4}
 .dlg .status{margin:10px 0 0;font-size:11.5px;color:var(--dim)}
 .dlg .status.bad{color:var(--danger)}
-#scenario-result{margin-top:8px;font-size:12px}
-#scenario-result .sc-head{font-weight:600;margin-bottom:4px}
-#scenario-result .sc-mode{margin:6px 0 2px}
-#scenario-result .sc-line{padding-left:10px;color:var(--dim)}
-#scenario-result .ok{color:var(--green)}
-#scenario-result .bad{color:var(--danger)}
+.scn-result,.skin-report{margin-top:8px;font-size:12px;line-height:1.45}
+.scn-result .sc-head,.skin-report .sc-head{font-weight:600;margin-bottom:4px}
+.scn-result .sc-mode{margin:6px 0 2px}
+.scn-result .sc-line{padding-left:10px;color:var(--dim)}
+.scn-result .ok,.skin-report .ok,.scn-ed-checks .ok,.scn-kept .ok{color:var(--green)}
+.scn-result .bad,.skin-report .bad,.scn-ed-checks .bad,.scn-kept .bad,.hint.bad{color:var(--danger)}
+.scn-result details{margin-top:4px}
+.scn-result summary{cursor:pointer;color:var(--dim)}
+.scn-err,.scn-warn,.scn-info{padding:3px 0 3px 10px;border-left:2px solid var(--danger);margin:3px 0;word-break:break-word}
+.scn-warn{border-color:#d9a400}
+.scn-info{border-color:var(--line);color:var(--dim)}
+.scn-err code,.scn-warn code{font-family:var(--mono);font-size:11px;color:var(--dim)}
+.scn-actions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.scn-actions .btn{flex:1 1 auto}
+.scn-card{background:var(--panel2);border-radius:4px;padding:8px 10px;margin:4px 0 8px}
+.scn-title{font-weight:600;font-size:13px;margin-bottom:2px}
+.scn-sub{margin:14px 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+.scn-kept{display:flex;flex-direction:column;gap:3px}
+.scn-kept-row{display:flex;gap:4px}
+.scn-kept-row.on .scn-kept-open{outline:1px solid var(--accent)}
+.scn-kept-open{flex:1;display:flex;gap:8px;align-items:baseline;text-align:left;background:var(--panel2);border:0;color:var(--text);padding:5px 8px;border-radius:3px;cursor:pointer;font:inherit;font-size:12px}
+.scn-kept-open span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scn-kept-open small{color:var(--dim)}
+.scn-kept-del,.scn-x{background:transparent;border:0;color:var(--dim);cursor:pointer;font-size:16px;line-height:1;padding:0 6px}
+.scn-kept-del:hover,.scn-x:hover{color:var(--danger)}
+.scn-templates{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
+.scn-template{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:10px;color:var(--text);cursor:pointer;font:inherit;font-size:12px}
+.scn-template:hover{border-color:var(--accent)}
+.scn-template span{color:var(--dim);line-height:1.4}
+.scn-online{display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto;margin-top:8px}
+.scn-online-row{display:flex;gap:10px;text-align:left;background:var(--panel2);border:1px solid transparent;border-radius:4px;padding:6px;color:var(--text);cursor:pointer;font:inherit;font-size:12px}
+.scn-online-row:hover{border-color:var(--accent)}
+.scn-online-row img{width:112px;aspect-ratio:16/9;object-fit:cover;border-radius:3px;background:var(--panel)}
+.scn-online-row span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.scn-online-row small{color:var(--dim)}
+#scn-editor{position:absolute;inset:8px;z-index:40;background:var(--panel);border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#scn-editor[hidden]{display:none}
+.scn-ed-bar{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.scn-ed-checks{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.scn-ed-main{flex:1;display:flex;min-height:0}
+.scn-ed-nav{display:flex;flex-direction:column;gap:2px;padding:8px;border-right:1px solid var(--line);min-width:150px}
+.scn-ed-nav button{text-align:left;background:transparent;border:0;color:var(--dim);padding:6px 10px;border-radius:3px;cursor:pointer;font:inherit;font-size:12px}
+.scn-ed-nav button.on{background:var(--panel2);color:var(--text)}
+.scn-ed-body{flex:1;overflow:auto;padding:10px 18px 40px;font-size:12px}
+.scn-ed-body h3{margin:4px 0 6px;font-size:15px}
+.scn-ed-body h4{margin:16px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+.scn-ed-body h5{margin:10px 0 4px;font-size:11px;color:var(--dim)}
+.scn-f{display:grid;grid-template-columns:150px 1fr;gap:4px 10px;align-items:center;margin:4px 0}
+.scn-f>small{grid-column:2;color:var(--dim);line-height:1.4}
+.scn-f.inline{display:inline-flex;flex-direction:column;align-items:stretch;gap:2px;margin:0 8px 6px 0;vertical-align:top}
+.scn-f.inline>span{font-size:10px;color:var(--dim)}
+.scn-f.req>span::after{content:' *';color:var(--danger)}
+.scn-f input,.scn-f select,.scn-act select{min-width:0}
+.scn-cond>select,.scn-cond>input{width:auto;min-width:0;flex:0 1 auto}
+.scn-f.inline input[type=number]{width:86px}
+.scn-modes,.scn-flags{display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0}
+.scn-flags label{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
+.scn-rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:2px 16px}
+.scn-rule{display:grid;grid-template-columns:18px 210px 1fr 40px;gap:6px;align-items:center;padding:2px 0;color:var(--dim)}
+.scn-rule.set{color:var(--text)}
+.scn-lock{display:inline-flex;gap:2px;align-items:center;font-size:11px}
+.scn-item{border:1px solid var(--line);border-radius:4px;padding:8px 10px;margin:8px 0}
+.scn-item-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.scn-item-head .scn-x{margin-left:auto}
+.scn-grid3{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:0 14px}
+.scn-grid3 .scn-f{grid-template-columns:110px 1fr}
+.scn-wrow{display:flex;flex-wrap:wrap;align-items:flex-end;padding:4px 0;border-top:1px dashed var(--line)}
+.scn-wrow>b{width:110px;align-self:center}
+.scn-cond{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:3px 0}
+.scn-cond input[type=number]{width:80px}
+.scn-act{border-left:2px solid var(--accent);padding:4px 0 2px 8px;margin:6px 0}
+.scn-act-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.scn-act-head .scn-x{margin-left:auto}
+.scn-move button{background:transparent;border:0;color:var(--dim);cursor:pointer;padding:0 3px}
+.scn-params{display:flex;flex-wrap:wrap}
+.scn-add{margin:4px 0}
+.scn-json{width:100%;font-family:var(--mono);font-size:12px;line-height:1.45;box-sizing:border-box;resize:vertical}
+.scn-json.bad,input.bad{outline:1px solid var(--danger)}
+.scn-json-all{min-height:60vh}
+.skin-main{display:grid;grid-template-columns:minmax(280px,1fr) minmax(280px,1fr);gap:14px;margin:8px 0}
+.skin-main[hidden]{display:none}
+.skin-view{width:100%;height:380px;border-radius:4px;display:block;background:#1b2733;cursor:grab;touch-action:none}
+.skin-report{max-height:220px;overflow:auto}
+.skin-meshes{max-height:150px;overflow:auto;font-size:12px}
+.skin-meshes small{color:var(--dim)}
+.skin-main h4{margin:12px 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+@media (max-width:900px){.skin-main{grid-template-columns:1fr}.scn-rule{grid-template-columns:18px 1fr 1fr 40px}}
 .dlg .acts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-top:14px}
 
 .libmod{display:flex;gap:10px;align-items:center;padding:6px 4px;
@@ -863,11 +944,13 @@ html.mobile #app{display:none}
           look for the spot before you commit to it. Dragging one straight into the view places it there.</p>
       </div>
     </div>
+
   </aside>
 
   <!-- ---------------- viewport ---------------- -->
   <div id="stage">
     <canvas id="view"></canvas>
+    <div id="scn-editor" hidden></div>
     <div id="hud">
       <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
       <div id="readout"></div>
@@ -963,6 +1046,7 @@ html.mobile #app{display:none}
       <button class="itab" data-pane="world" title="The arena and the bot grid">World</button>
       <button class="itab" data-pane="rules" title="Game mode rule sets">Rules</button>
       <button class="itab" data-pane="map" title="Name, id and shortcuts">Map</button>
+      <button class="itab" data-pane="manager" title="Scenarios, player skins and custom images for the Spatial Ops Manager (1.7)">Manager</button>
     </div>
 
     <div class="scroll pane" id="pane-build">
@@ -1140,19 +1224,6 @@ html.mobile #app{display:none}
       </div>
 
       <div class="sec">
-        <h2>Scenario</h2>
-        <div class="pad">
-          <button class="btn ghost" id="b-scenario" style="width:100%"
-            title="Open a Spatial Ops scenario file (.json) and check it against this map: the modes it is for, and every label it spawns bots around">Check a scenario&hellip;</button>
-          <div id="scenario-result"></div>
-          <p class="hint" style="margin-top:8px" id="scenario-note">A scenario (Spatial Ops 1.7, loaded in
-            the Manager) can spawn bots around every object carrying a <b>label</b>. The Manager will not
-            offer it for a map missing one of its labels, or one the mode drops. This checks the map the way
-            the Manager does, and keeps checking as you edit. The file stays on this computer.</p>
-        </div>
-      </div>
-
-      <div class="sec">
         <h2>Options</h2>
         <div class="pad">
           <button class="btn ghost" id="b-straighten" style="width:100%;margin-bottom:8px"
@@ -1211,6 +1282,42 @@ html.mobile #app{display:none}
             middle slides the selection across the view. Scaling holds the far
             side still, so a piece grows the way you pull it.
           </p>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="scroll pane" id="pane-manager" hidden>
+
+      <div class="sec">
+        <h2>Scenario</h2>
+        <div class="pad" id="scn-pane"></div>
+      </div>
+
+      <div class="sec">
+        <h2>Player skins</h2>
+        <div class="pad">
+          <button class="btn ghost" id="b-skins" style="width:100%"
+            title="Check a skin's model and rig, see it, choose its team-coloured meshes, and publish it to mod.io">Check or publish a skin&hellip;</button>
+          <p class="hint" style="margin-top:8px">A skin is the character model other players see you as (1.7). The
+            Manager makes one from an FBX; open the model and its manifest here, or any skin on mod.io, to check it the
+            way a headset loads it and publish it for the Manager's Online Library.</p>
+        </div>
+      </div>
+
+      <div class="sec" style="border-bottom:0">
+        <h2>Accounts and the headset</h2>
+        <div class="pad">
+          <p class="hint" id="acct-note">OpsForge signs in to <b>mod.io</b> (Export &rarr; Publish). The Manager signs in to
+            mod.io with this computer's <b>Steam</b> account (Meta Quest) or by email (PICO Enterprise), and to
+            Spatial Ops with your <b>Manager login</b>, which is what links headsets to your organisation.<br><br>
+            <b>Scenarios and skins</b> reach an organisation through the Manager's Online Library: publish here, then
+            download or add it there. Any mod.io account works.<br><br>
+            <b>Custom images</b> are different: a headset shows only the images in the organisation's own list, and the
+            Manager adds an image to it only when the Manager uploads it, so an image uploaded anywhere else is never
+            drawn. Upload images in the Manager (gear &rarr; CUSTOM IMAGE). The map holds only the image's id, so pick
+            it in OpsForge from any account: under <b>My images</b> when signed in to the same mod.io account as the
+            Manager, or under <b>Library</b> or <b>By id</b>.</p>
         </div>
       </div>
 

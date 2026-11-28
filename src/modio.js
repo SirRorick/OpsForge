@@ -167,11 +167,22 @@ async function modioRequest(path, { method = 'GET', token, params, body } = {}) 
   return res.status === 204 ? null : res.json();
 }
 
+/**
+ * The tags that mark a mod as something other than a map. They are the
+ * game's own tag options on mod.io (`GET /games/11054/tags`, read 2026-11-28):
+ * maps carry only their mode tags, and every other kind of content carries one
+ * of these. A map library hides all of them.
+ */
+export const MODIO_NON_MAP_TAGS = ['ImageObject', 'WeaponVideoTooltip', 'PlayerSkin', 'Scenario', 'VFX Themes'];
+
+/** Whether a mod is a map, by the absence of every non-map tag. */
+export function modioIsMap(mod) {
+  return !mod?.tags?.some((t) => MODIO_NON_MAP_TAGS.includes(t?.name));
+}
+
 export async function modioSearch(query, offset = 0) {
   return modioRequest(`/games/${MODIO_GAME_ID}/mods`, {
-    // `ImageObject` is the "Map Objects - Images" tag — standalone images
-    // uploaded as map objects, not maps, and out of place in a map library.
-    params: { _q: query || undefined, _sort: '-popular', _limit: 20, _offset: offset, 'tags-not-in': 'ImageObject' },
+    params: { _q: query || undefined, _sort: '-popular', _limit: 20, _offset: offset, 'tags-not-in': MODIO_NON_MAP_TAGS.join(',') },
   });
 }
 
@@ -449,4 +460,151 @@ export async function modioUploadImage({ file, name }) {
     throw err;
   }
   return mod;
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios and player skins (Spatial Ops 1.7)
+// ---------------------------------------------------------------------------
+// Both are mods of their own, published by the Manager and listed in its
+// Online Library, which is where an organisation picks them up: the Manager
+// downloads a scenario into its library, and adds a skin to the organisation.
+// Read off every one on mod.io on 2026-11-28, an upload from here copies the
+// Manager's shape:
+//
+//   scenario  tag `Scenario`; modfile a zip holding the one .json under its
+//             own name; metadata_blob {"contentId": 32 hex, "formatVersion": 1,
+//             "ruleSets": [the file's section keys], "contentHash": SHA-256
+//             hex of the file's bytes}. The Manager keys its library on
+//             contentId and compares the hash to see a change, so an update
+//             keeps the contentId it was first given.
+//   skin      tag `PlayerSkin`; modfile a zip holding `<name>.glb` and
+//             `<name>.manifest.json`; no metadata blob.
+//
+// The Manager's limits on its own publish window, kept here too: a name of at
+// most 50 characters, a description of 10 to 250, a PNG or JPEG picture from
+// 512 x 288 to 2048 x 2048. Only the mod.io account that published one can
+// update it, which is mod.io's own rule.
+
+export const SCENARIO_TAG = 'Scenario';
+export const SKIN_TAG = 'PlayerSkin';
+export const MODIO_NAME_MAX = 50;
+export const MODIO_SUMMARY_MIN = 10;
+export const MODIO_SUMMARY_MAX = 250;
+
+const modioHasTag = (mod, tag) => !!mod?.tags?.some((t) => t?.name === tag);
+export const modioIsScenario = (mod) => modioHasTag(mod, SCENARIO_TAG);
+export const modioIsSkin = (mod) => modioHasTag(mod, SKIN_TAG);
+
+/** Public mods carrying one tag, newest first, optionally searched by name. Token-free. */
+export async function modioSearchTagged(tag, query, offset = 0) {
+  return modioRequest(`/games/${MODIO_GAME_ID}/mods`, {
+    params: { _q: query || undefined, _sort: '-date_added', _limit: 30, _offset: offset, tags: tag },
+  });
+}
+
+/** The signed-in person's own mods carrying one tag, newest first. */
+export async function modioMyTagged(tag) {
+  return (await modioMyMods()).filter((m) => modioHasTag(m, tag))
+    .sort((a, b) => (b.date_added || 0) - (a.date_added || 0));
+}
+
+/** A mod's metadata blob as an object, or null. */
+export function modioBlobOf(mod) {
+  try {
+    const v = JSON.parse(mod?.metadata_blob || 'null');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every file in a mod's modfile: `[{ name, bytes }]`. A bare file comes back as one entry. */
+export async function modioFetchModFiles(mod, cap = MODIO_MAX_DOWNLOAD) {
+  const url = modioUrlOrNull(mod?.modfile?.download?.binary_url);
+  if (!url) throw new Error('This entry has no file to download.');
+  if (Number(mod.modfile.filesize) > cap) throw new Error('That file is larger than OpsForge will download.');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Download failed (${res.status})`);
+  const bytes = (await readCapped(res.body, cap, 'download'));
+  if (zipLooksLikeArchive(bytes.buffer)) return zipRead(bytes.buffer);
+  return [{ name: mod.modfile.filename || mod.name || 'file', bytes }];
+}
+
+/** SHA-256 of some bytes as lowercase hex: the Manager's `contentHash`. */
+export async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** A fresh content id, as the Manager mints one: 32 lowercase hex digits. */
+export const newContentId = () => crypto.randomUUID().replace(/-/g, '');
+
+/** The scenario mod's metadata blob, in the Manager's key order. */
+export async function scenarioMetadataBlob({ bytes, contentId, ruleSets }) {
+  return JSON.stringify({ contentId, formatVersion: 1, ruleSets, contentHash: await sha256Hex(bytes) });
+}
+
+/**
+ * Check a publish window's text the way the Manager's does. Returns a reason,
+ * or '' when it is fine. The Manager cuts a longer description at 250; this
+ * asks for it to be cut instead, so what is published is what was read.
+ */
+export function modioListingProblem(name, summary) {
+  if (!String(name || '').trim()) return 'Give it a name.';
+  if (String(name).length > MODIO_NAME_MAX) return `The name is ${String(name).length} characters; mod.io listings from the Manager take at most ${MODIO_NAME_MAX}.`;
+  const s = String(summary || '').trim();
+  if (s.length < MODIO_SUMMARY_MIN) return `The description needs at least ${MODIO_SUMMARY_MIN} characters.`;
+  if (s.length > MODIO_SUMMARY_MAX) return `The description is ${s.length} characters; at most ${MODIO_SUMMARY_MAX}.`;
+  return '';
+}
+
+/**
+ * Publish a new entry, or a new version of one the signed-in account owns.
+ * `files` is `[{ name, data: Uint8Array }]`, zipped as the modfile. With
+ * `modId`, the listing is edited and the file replaced; without, a new mod is
+ * created with `tags`. A failure after the mod was created says so, since the
+ * entry then exists without a file.
+ */
+async function modioPublishFiles({ modId, name, summary, logo, logoName, tags, metadataBlob, files, changelog }) {
+  const zip = await zipWrite(files);
+  if (modId) {
+    await modioEditMod(modId, { name, summary, logo, metadataBlob });
+    await modioAddModfile(modId, { zip, changelog });
+    return modioFetchMod(modId);
+  }
+  const mod = await modioAddMod({ name, summary, logo, logoName, visible: true, tags, metadataBlob });
+  try {
+    await modioAddModfile(mod.id, { zip, changelog });
+  } catch (err) {
+    err.message = `The entry ${mod.id} was created on mod.io but its file did not upload (${err.message}). `
+      + 'Publish again to finish it, or delete it on mod.io.';
+    err.modId = mod.id;
+    throw err;
+  }
+  return mod;
+}
+
+/**
+ * Publish a scenario file. `text` is the file exactly as it will be read,
+ * `fileName` its name inside the zip, `ruleSets` its section keys. With
+ * `modId` the entry is updated and keeps `contentId`.
+ */
+export async function modioPublishScenario({ text, fileName, name, summary, logo, ruleSets, modId, contentId }) {
+  const bytes = new TextEncoder().encode(text);
+  const id = contentId && /^[0-9a-f]{32}$/.test(contentId) ? contentId : newContentId();
+  const metadataBlob = await scenarioMetadataBlob({ bytes, contentId: id, ruleSets });
+  const mod = await modioPublishFiles({
+    modId, name, summary, logo, logoName: logo?.type === 'image/png' ? 'logo.png' : 'logo.jpg',
+    tags: [SCENARIO_TAG], metadataBlob, files: [{ name: fileName, data: bytes }],
+  });
+  return { mod, contentId: id };
+}
+
+/** Publish a player skin: the model and its manifest, under one base name. */
+export async function modioPublishSkin({ glb, manifestText, baseName, name, summary, logo, modId }) {
+  const files = [
+    { name: `${baseName}.glb`, data: glb },
+    { name: `${baseName}.manifest.json`, data: new TextEncoder().encode(manifestText) },
+  ];
+  return modioPublishFiles({ modId, name, summary, logo, logoName: 'logo.png', tags: [SKIN_TAG], files });
 }

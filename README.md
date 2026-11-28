@@ -290,9 +290,6 @@ the inspector has seven digits in it.
   object shows its label beside its name in the outliner.
 - The Spatial Ops 1.7 rules: **Flag respawn** in Capture The Flag and **Start
   wave** in Co-op Survival.
-- **Check a scenario** (Map tab): open a 1.7 scenario file and see whether the
-  Manager would offer it for this map: the modes it is for, and every label it
-  spawns bots around, on an object the mode keeps. It re-checks as you edit.
 - Paint the bot grid — the ground bots are allowed to walk on — and set the
   arena size.
 
@@ -376,6 +373,63 @@ the inspector has seven digits in it.
   reach.
 - The same link works typed by hand: `?map=` and a mod.io map id on the end of
   the editor's address opens that map, signed in or not.
+- The map library lists maps only. Scenarios, player skins, custom images and
+  everything else Spatial Ops keeps on mod.io carry their own tags and are left
+  out of it; scenarios and skins have their own browsers on the Manager tab.
+
+**The Manager tab (Spatial Ops 1.7)**
+
+Scenarios and player skins are made for the Spatial Ops Manager rather than for
+a map, so they have a tab of their own.
+
+- **Scenarios.** A scenario is one JSON file that changes how a match plays:
+  rules and which of them the host may not change, health, damage and starting
+  holsters for a team, a player slot or a tag the operator hands out, weapon and
+  bot values, scoring, rounds, Survival waves, how the match ends, and triggers
+  ("when a player dies, if their team has nobody left, end the round").
+  **New** starts from a blank file or a template: rounds on the clock, rounds
+  that end on a wipe-out, first to three, a starting loadout, a medic on each
+  team, growing Survival waves, bots around a labelled object. **Open file** and
+  **From mod.io** open one you already have, or anybody's published one.
+- **Edit** opens the scenario over the viewport: a form for every part of it,
+  built from the Manager's scenario authoring guide, and the raw JSON beside it.
+  The two are the same file, so either can be used and switching loses
+  nothing. Labels on the map and the tags the scenario declares are offered as
+  you type.
+- **It is checked as you type, the way the Manager checks it when it is
+  added**: the guide's import checks in the guide's order, so the first error
+  shown is the one the Manager would show, followed by the rest and by the
+  guide's pitfalls as things to watch (holsters that never appear because
+  Weapon source leaves them out, a clock trigger with no run limit, a revive on
+  respawn that never stops). Beside that, whether **this map** can run it: each
+  mode it is for, and every label it spawns bots around, on an object that mode
+  keeps.
+- Scenarios are kept in this browser, listed under the editor, and travel in a
+  project file. **Save file** writes the .json for the Manager's Library →
+  Scenarios → Add scenario. **Publish** puts it on mod.io under your own
+  account, in the same shape the Manager publishes one, so any Manager finds it
+  in its Online Library (cloud icon → SCENARIOS) and downloads it. Publishing
+  again updates the same entry.
+- **Player skins.** A skin is the character model other players see you as.
+  The Manager makes one from an FBX, writing the model and the humanoid rig the
+  headset needs. Open that pair here, or any skin on mod.io, and OpsForge
+  checks it the way a headset loads it (every bone the rig names, the 15 a
+  humanoid needs, the hierarchy) plus the Manager's guidance on triangles and
+  textures; shows it, turnable, with the team colour on the meshes that take
+  it; lets you choose those meshes; and publishes it, or a new version of your
+  own, with a picture drawn from the model. A Manager adds it to its
+  organisation from its Online Library (cloud icon → SKINS → Add).
+- **Accounts.** OpsForge publishes under the mod.io account you sign in with,
+  and that account is all it knows. Scenarios and skins reach an organisation
+  through the Manager's Online Library, whoever published them. Custom images
+  work differently: a headset draws only the images in its organisation's own
+  list, and only the Manager's own upload adds to it, so an image uploaded
+  anywhere else (OpsForge included) is never drawn. Upload images in the
+  Manager (gear → CUSTOM IMAGE). A map only holds the image's mod.io id, so
+  OpsForge can then pick it from any account: **My images** lists it when you
+  are signed in to the same mod.io account as the Manager (on Meta Quest that is
+  the computer's Steam account, on PICO Enterprise an email), and **Library**
+  (search its name) or **By id** find it either way.
 
 ## Community prefab library
 

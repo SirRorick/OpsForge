@@ -31,9 +31,10 @@ What the headset checks when it loads one, and what makes a skin look right:
 6. **Metres, Y up, a standing T- or A-pose** with elbows and knees not locked
    dead straight. Mixamo characters meet all of this as they come.
 
-Spatial Ops publishes no polygon or texture limits. Eight bodies on a Quest is
-the real budget: about 20,000 triangles, 2048 px textures and under 8 MB per
-skin are comfortable. Those are guidance, not rules the game enforces.
+The Manager's help gives the targets (it does not enforce them): about 6,000
+triangles and no more than 10,000; textures within about 16 MB of memory (four
+at 1024 × 1024, or one at 2048 × 2048); never 4096 × 4096. The check warns past
+each.
 
 ## Checking one
 
@@ -57,8 +58,28 @@ Two of the three are Mixamo characters, which are free to use in a game but not
 to redistribute as assets. Master Chief belongs to Microsoft. Neither is
 OpsForge's to ship or recommend.
 
+## On mod.io
+
+A skin mod is tagged `PlayerSkin`, holds a zip of `<name>.glb` and
+`<name>.manifest.json`, and carries no metadata blob. The Manager publishes one
+when it imports an FBX; another organisation adds it from Library → cloud icon
+→ SKINS → Add. Only the mod.io account that published a skin can update or
+archive it.
+
 ## In OpsForge
 
-Not yet. The natural place is the editor's Scale Figure, which could wear a skin
-so a map can be judged at a real player's size. That needs only the GLB, which
-three.js loads as it is.
+Manager tab → **Check or publish a skin**. Open a .glb with its manifest (or a
+zip of both), or any skin on mod.io, and OpsForge:
+
+- checks it with `src/skin.js` (the same checks as `npm run check-skin`);
+- shows it in its rest pose, turnable, tinted blue or orange on the meshes that
+  take the team colour;
+- lets you choose those meshes, rewriting only `teamColoredRenderers` in the
+  manifest (the Manager's "Meshes colored by team");
+- downloads the pair, or publishes it (a new version of your own entry, or a
+  new entry) with a picture drawn from the preview, as the Manager draws one.
+
+It does not import FBX. The manifest is a Unity humanoid Avatar description
+that only the Manager writes, and a rig the headset cannot build is a skin that
+does not load. Make the skin in the Manager; check, adjust and share it here.
+

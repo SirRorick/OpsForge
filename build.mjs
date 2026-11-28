@@ -19,9 +19,9 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 export const ORDER = [
   'version.js',
   'unity.js', 'align.js', 'rules.js', 'format.js', 'publish.js', 'zip.js', 'modio.js', 'packs.js', 'catalog.js',
-  'looks.js', 'gametypes.js', 'scenario.js', 'prefablib.js',
+  'looks.js', 'gametypes.js', 'scenarioschema.js', 'scenariocheck.js', 'scenario.js', 'skin.js', 'prefablib.js',
   'ai.js', 'link.js', 'assistant.js', 'library.js',
-  'placeholders.js', 'project.js', 'checkpoints.js', 'gizmo.js', 'scene.js', 'app.js',
+  'placeholders.js', 'project.js', 'checkpoints.js', 'gizmo.js', 'scene.js', 'scenarioui.js', 'skinui.js', 'app.js',
 ];
 
 // Matches single- and multi-line imports alike, capturing the module specifier

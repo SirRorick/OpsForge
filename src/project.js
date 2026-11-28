@@ -509,7 +509,15 @@ function adoptLayerIds(layers) {
  * carries, and the reason a project restores an afternoon's arena rather than
  * four hundred loose objects.
  */
-export async function writeProjectArchive(project, { editor = null } = {}) {
+export async function writeProjectArchive(project, { editor = null, scenarios = [] } = {}) {
+  // Scenarios (Spatial Ops 1.7) travel beside the map, never in it: each as
+  // its own file, exactly as it will be read, with the mod.io entry it was
+  // published as so the next publish updates rather than duplicates it.
+  const scenarioEntries = (scenarios || []).filter((x) => typeof x?.text === 'string').map((x, i) => ({
+    file: `scenarios/${i}-${String(x.fileName || 'scenario.json').replace(/[^A-Za-z0-9_.-]+/g, '-')}`,
+    fileName: String(x.fileName || ''), modId: Number(x.modId) || 0, contentId: /^[0-9a-f]{32}$/.test(x.contentId || '') ? x.contentId : '',
+    text: x.text,
+  }));
   const manifest = {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
@@ -536,6 +544,7 @@ export async function writeProjectArchive(project, { editor = null } = {}) {
     // Written only when off, so a project that never touched the tick reads
     // the same in an editor that predates it.
     ...(project.templateWalls === false ? { templateWalls: false } : {}),
+    ...(scenarioEntries.length ? { scenarios: scenarioEntries.map(({ text, ...rest }) => rest) } : {}),
   };
 
   return zipWrite([
@@ -545,6 +554,7 @@ export async function writeProjectArchive(project, { editor = null } = {}) {
       name: templateEntry(l),
       data: serializeMap(l.template),
     })),
+    ...scenarioEntries.map((x) => ({ name: x.file, data: x.text })),
   ]);
 }
 
@@ -605,8 +615,19 @@ export async function readProjectArchive(arrayBuffer) {
     seen.add(l.id);
   }
 
+  // A scenario is text the Manager reads; it is kept as it came and checked
+  // when opened. One missing from the archive is skipped, not fatal.
+  const scenarios = (Array.isArray(manifest.scenarios) ? manifest.scenarios : []).map((x) => {
+    const text = typeof x?.file === 'string' ? byName.get(x.file) : undefined;
+    if (typeof text !== 'string' || text.length > 1048576) return null;
+    return {
+      text, fileName: String(x.fileName || '').slice(0, 200), modId: Number.isInteger(x.modId) ? x.modId : 0,
+      contentId: /^[0-9a-f]{32}$/.test(x.contentId || '') ? x.contentId : '',
+    };
+  }).filter(Boolean);
+
   return {
     mapText, ids: manifest.map?.ids || [], editor: manifest.map?.editor || null, layers,
-    templateWalls: manifest.templateWalls !== false,
+    templateWalls: manifest.templateWalls !== false, scenarios,
   };
 }
