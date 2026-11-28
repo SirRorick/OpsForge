@@ -373,6 +373,13 @@ export function validatePrefab(doc, lookup) {
       } else if (typeof v === 'boolean') props[key] = v;
       else if (typeof v === 'string') props[key] = cleanText(v, LIMITS.text);
     }
+    // The object's own label, on any piece: the name a scenario finds it by, so
+    // a prefab built for one keeps working. Text like the rest, capped at the
+    // editor's own 80; a null label is the game's "none" and is not kept.
+    if (typeof given.label === 'string') {
+      const label = cleanText(given.label, 80);
+      if (label) props.label = label;
+    }
     const p = vecOf(o.p, 3, `${at}'s position`);
     if (p.some((x) => Math.abs(x) > LIMITS.position)) bad(`${at} is more than ${LIMITS.position} m from the middle of the prefab.`);
     const q = vecOf(o.q, 4, `${at}'s rotation`);

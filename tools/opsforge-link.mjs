@@ -54,8 +54,13 @@ const linkLog = (...a) => process.stderr.write(`[opsforge-link] ${a.join(' ')}\n
 
 // -- who may connect -------------------------------------------------------------
 
+// The preview of the next version, on the owner's own domain, so a build can be
+// tried with Claude Desktop before it goes live.
+const LINK_PREVIEW_URL = 'https://preview.opsforge.roricktech.com';
+
 const LINK_ORIGINS = new Set([
   LINK_EDITOR_URL,
+  LINK_PREVIEW_URL,
   ...String(process.env.OPSFORGE_LINK_ORIGINS || '').split(/[\s,]+/).filter(Boolean).map((o) => o.replace(/\/+$/, '')),
 ]);
 

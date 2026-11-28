@@ -169,7 +169,7 @@ export function identifyObjects(objects) {
 
 export function newProject(primary, layers = []) {
   identifyObjects(primary.mapObjects || []);
-  return { primary, layers };
+  return { primary, layers, templateWalls: true };
 }
 
 export function newLayer({ name, guid, template }) {
@@ -317,6 +317,14 @@ export const isBoundaryObject = (o) => BOUNDARY_TYPES.includes(o.type);
  * A wall put into a venue by hand is that venue's and stays -- it is in
  * `layer.objects`, which is the record of what somebody meant to do in this
  * hall and nowhere else.
+ *
+ * **Unless the person says leave the template's walls out** (`templateWalls`
+ * false, the export dialog's tick, kept in the project). A template's walls
+ * often stand just behind the design's own barriers, and the game draws a
+ * boundary as a faint see-through wall, so a hall can show see-through
+ * patches where the barrier in front should hide everything. The walls a
+ * venue needs while it is being aligned are then not written to its file.
+ * Walls put into one venue by hand are that person's own and still go.
  */
 export function layerMapObjects(project, layer) {
   const gone = new Set(layer.detached || []);
@@ -326,8 +334,14 @@ export function layerMapObjects(project, layer) {
       .filter((o) => !gone.has(o.id) && !isBoundaryObject(o))
       .map(place),
     ...(layer.objects || []).map(place),
-    ...(layer.template?.mapObjects || []).filter(isBoundaryObject),
+    ...(project.templateWalls === false ? [] : (layer.template?.mapObjects || []).filter(isBoundaryObject)),
   ];
+}
+
+/** How many of a layer's template walls the export leaves out. */
+export function droppedTemplateWalls(project, layer) {
+  if (project.templateWalls !== false) return 0;
+  return (layer.template?.mapObjects || []).filter(isBoundaryObject).length;
 }
 
 /** One layer as a map the game would read. */
@@ -350,6 +364,9 @@ export function buildVariant(project, layer) {
     mapObjects: layerMapObjects(project, layer),
     navCloud: t.navCloud,
     hasArUcoAnchor: t.hasArUcoAnchor,
+    // Top-level keys a newer build added (1.7's hasMarkerSetAnchor), which
+    // describe the template's anchors and so come with them.
+    extraTopLevel: t.extraTopLevel,
   };
 }
 
@@ -516,6 +533,9 @@ export async function writeProjectArchive(project, { editor = null } = {}) {
       // state a map file could not hold.
       objects: l.objects || [],
     })),
+    // Written only when off, so a project that never touched the tick reads
+    // the same in an editor that predates it.
+    ...(project.templateWalls === false ? { templateWalls: false } : {}),
   };
 
   return zipWrite([
@@ -585,5 +605,8 @@ export async function readProjectArchive(arrayBuffer) {
     seen.add(l.id);
   }
 
-  return { mapText, ids: manifest.map?.ids || [], editor: manifest.map?.editor || null, layers };
+  return {
+    mapText, ids: manifest.map?.ids || [], editor: manifest.map?.editor || null, layers,
+    templateWalls: manifest.templateWalls !== false,
+  };
 }

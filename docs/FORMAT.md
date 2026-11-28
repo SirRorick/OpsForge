@@ -72,6 +72,11 @@ three rules above; see `f32` in `src/format.js`.
 | `mapObjects` | array | The actual level |
 | `navCloud` | object | Physical play space |
 | `hasArUcoAnchor` | bool | `false` in the sample |
+| `hasMarkerSetAnchor` | bool | **1.7.** Written after `hasArUcoAnchor`. The game computes it on save and never reads it back; the editor keeps it as found |
+
+A top-level key the editor does not know is written back after `hasArUcoAnchor`,
+in the order it came, rather than dropped, so the next one a game update adds
+survives too.
 
 ## `ruleSets`
 
@@ -322,6 +327,35 @@ own keys rather than listing them:
   to the room it was built in "just works" and one downloaded from the library
   never does.
 
+### `ArUcoSpatialAnchor` in 1.7
+
+```json
+{"$type":"ArUcoSpatialAnchor","ids":[2,3],"size":0.25,"height":1.21010327,
+ "markers":[{"id":2,"position":{"x":0.0,"y":-0.0007402897,"z":-0.243162036},
+             "rotation":{"x":359.14566,"y":270.318939,"z":0.389287323},
+             "sampleCount":17,"visitCount":1,"passCount":1,"weight":0.0}, ...],
+ "markerSetGuid":"d0f66caf02b844c49b74803d5d3692a2","markerSetRevision":4,
+ "positionOffset":{...},"rotationOffset":{...}}
+```
+
+From the Spatial Ops team's label sample, written by the game's own serializer:
+
+- **`ids` is `int[]`** — a list. The `{"x":0.0,"y":0.0}` in one older fixture
+  is an earlier build's shape; both are written back as they arrived.
+- **`markers`** is a 1.7 *marker set*: every printed marker the headset has
+  registered, base pair included, each with its measured pose in map space and
+  how often it was seen. `id`, `sampleCount`, `visitCount` and `passCount` are
+  ints; `weight` is a float and keeps its `.0`. The writer walks each marker
+  with the same rules as the anchor, so `0.0` stays `0.0`.
+- **`markerSetGuid` / `markerSetRevision`** name the organisation's marker set
+  and its version. A map placed by the base pair alone has neither.
+
+The sample also settles the frame. Its base pair, `ids[0]` = 2 and `ids[1]` = 3,
+sits at `x = 0`, `z = −0.243` and `z = +0.243`: **the origin is the midpoint of
+the pair**, `+Z` runs from `ids[0]` to `ids[1]`, and every object is at `x > 0`,
+into the room. Those markers are 0.486 m apart centre to centre, a number a
+marker-set map now records and a base-pair map still does not.
+
 **`positionOffset` and `rotationOffset` are zero in all 569.** Nothing observed
 says what a non-zero value does. They are named exactly like the map's placement
 relative to its anchor, which makes them the cheapest experiment available for
@@ -340,6 +374,32 @@ rather than being flattened to the only value the library has ever shown.
   centre of the arena floor.
 - `rotation` is Euler **degrees** in `[0, 360)`, applied in Unity's Z→X→Y order.
 - `scale` multiplies the base mesh.
+
+### `label`
+
+```json
+{"$type":"MapObject","type":"Crate","position":{...},"rotation":{...},"scale":{...},"label":"bot-spawn"}
+```
+
+**New in 1.7.** The base record has a sixth field, written **after `scale`**,
+last of all, on every `$type` — the
+subtypes below included, whose extra keys still come before `type`:
+
+```json
+{"$type":"WeaponSpawnPoint","specificWeapon":"All","type":"WeaponSpawnPoint", ... ,"scale":{...},"label":"weapon-1"}
+```
+
+It is the object's name for scenarios (see SCENARIOS.md): a scenario can spawn
+bots around every object carrying a label. The game matches it **exactly,
+capitals included**, several objects may share one, and the Manager refuses to
+start a scenario that names a label no object in the map carries.
+
+From 1.7 the game writes `"label":null` on every object nobody named; maps
+saved by earlier builds carry no key. The editor keeps each as it came: `null`
+stays `null`, no key stays no key. A label set here is written after `scale`,
+and clearing one writes `null`, as the game does. The evidence is the team's
+sample, `test/fixtures/maps/Headset/Label sample_…`, which round-trips byte for
+byte with every object edited.
 
 ### Subtypes
 
@@ -402,8 +462,14 @@ mod.io's minimum for a logo.
 
 Any public image works in any map: all 146 placed images in the library were
 uploaded by a different account from the map that shows them, which looks like
-venues uploading from one account and building maps from another. In the game,
-custom images are a feature of business (manager) accounts.
+venues uploading from one account and building maps from another.
+
+**Which pictures a headset draws** (Spatial Ops 1.7): only those in the playing
+organisation's Custom Images, which the Spatial Ops Manager keeps (at most 30,
+512 × 288 to 2048 × 2048). An image joins that list when the Manager uploads
+it; one uploaded anywhere else, OpsForge included, does not show. A headset
+outside an organisation shows no custom images. The picture is read from the
+modfile, which holds the one image and nothing else.
 
 The prefab, `CustomImage.glb`, is a frame of four 0.064 m bars round a one
 metre square, 0.057 m deep, backed at the far face, origin at its centre, with
@@ -671,11 +737,10 @@ The reference exports were made without changing the scale of anything except
 the solid box, cylinder and wall, which are sized as you drag them out in VR.
 Every other object's scale in those files is therefore the game's own default,
 and the editor places at exactly that: `1, 1, 1` for most things, `1, 2, 1` for
-`Tunnel`, `0.5, 2, 0.5` for the solid cylinder, `0.9, 0.9, 0.9` for `Minigun`,
-`1.2337` uniform for `MYKEABarrierWindow`, `0.9195` uniform for
-`DarkCrystalCircle`. The last two look like mistakes but are reproduced
-faithfully; if they turn out to be player edits after all, the fix is one
-`defaultScale` per entry.
+`Tunnel`, `0.5, 2, 0.5` for the solid cylinder, `0.9, 0.9, 0.9` for `Minigun`.
+Two exports carry `MYKEABarrierWindow` at `1.2337` and `DarkCrystalCircle` at
+`0.9195`; they were reproduced until the game itself was checked and places
+both at `1`, so they were hand edits and the editor now places both at `1`.
 
 ### Default placement rotation
 

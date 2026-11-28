@@ -56,6 +56,15 @@ Deploy as usual (`npm run package`, then `vercel deploy --prod` from
 three shared modules into the release, and writes the rewrite that sends every
 `/api/<route>` to the one function. Environment changes need a redeploy.
 
+To try a build before it goes live, `npm run deploy-preview` packages the
+working tree and puts it on **https://preview.opsforge.roricktech.com** as a
+Vercel preview deployment, with `BLOB_STORE_ID` blank so the library there
+answers "not set up" and nothing tried on it touches the live store. Production
+is not redeployed. The preview name is a project domain (CNAME `preview.opsforge`
+to the target `npx vercel domains inspect preview.opsforge.roricktech.com` gives,
+DNS only), pinned to each new preview by the tool; `vercel alias set` is not
+used because CLI 68 sends the hostname where the API wants the deployment id.
+
 Then open **`/api/health`**. It reads the records and writes nothing, and says
 whether the store is reachable and how it authenticated (`credential: "oidc"`),
 how many prefabs there are, this month's storage use, and whether mail, the

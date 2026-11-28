@@ -24,12 +24,13 @@ import {
   ruleRepairs, applyRuleRepairs, describeRuleRepair,
   describeFallback, effectiveValue, optionLabel, splitDuration, joinDuration,
   formatDuration, clampInt, outOfRange, newRuleSet, duplicateRuleSet,
-  resetRuleSet, changeBaseMode, missingRequirements, modeByType, modeTagsFor, MODE_TAGS,
+  resetRuleSet, changeBaseMode, missingRequirements, modeAdvice, modeByType, modeTagsFor, MODE_TAGS,
   objectWeapon,
   INT, BOOL, ENUM, FLAGS,
 } from './rules.js';
+import { parseScenario, checkScenario } from './scenario.js';
 import {
-  newProject, newLayer, rebaseLayers, projectVariants, venueMapName, duplicateName,
+  newProject, newLayer, rebaseLayers, projectVariants, venueMapName, duplicateName, droppedTemplateWalls,
   writeProjectArchive, readProjectArchive, projectFileName, identifyObjects, nextObjectId,
   objectsOutsidePlaySpace, paintedCells, isBoundaryObject, PROJECT_EXT,
 } from './project.js';
@@ -57,7 +58,7 @@ import {
   modioForgetToken, modioMineMap, modioRecordMine, modioCachedUsername,
   modioRequestEmailCode, modioExchangeEmailCode, modioUrlOrNull, modioRememberSignIn,
   modioSearchImages, modioMyImages, modioImageInfo, modioUploadImage,
-  IMAGE_MAX_BYTES, IMAGE_MIN_SIZE, IMAGE_TYPES,
+  IMAGE_MAX_BYTES, IMAGE_MIN_SIZE, IMAGE_MAX_SIZE, IMAGE_TYPES,
 } from './modio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1002,9 +1003,11 @@ function mirrorSelection(axis, into = null) {
       $type: target ? (def.objectType || 'MapObject') : m.userData.objectType,
       // Props belong to the subtype, so they only carry over within it — bar
       // a damage box going invisible, which is a choice about the box rather
-      // than its colour, and survives the swap to the other team.
+      // than its colour, and survives the swap to the other team, and bar the
+      // label, which names the object, so a mirrored copy keeps it as a
+      // duplicate does.
       props: target && target.type !== m.userData.def.type
-        ? { ...(damageStyleFor(def, m.userData.props) || {}) } : { ...m.userData.props },
+        ? withLabel({ ...(damageStyleFor(def, m.userData.props) || {}) }, m.userData.props) : { ...m.userData.props },
       position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
       dirty: true,
     });
@@ -2264,10 +2267,11 @@ const PROP_LABELS = {
   content: 'Message',
   showInGame: 'Show in game',
   modId: 'Image',
+  label: 'Label',
 };
 
 /** Props with a row of their own; `propRows` leaves these to the builders below. */
-const SPECIAL_PROPS = ['specificWeapon', 'enemyTypes', 'behaviour', 'content', 'showInGame', 'modId'];
+const SPECIAL_PROPS = ['specificWeapon', 'enemyTypes', 'behaviour', 'content', 'showInGame', 'modId', 'label'];
 
 /** Every value the catalog has ever seen for a property, for the datalist. */
 function propSuggestions(key) {
@@ -2386,12 +2390,54 @@ function setDamageBoxesVisible(meshes, visible) {
     : `${what} will do damage without being drawn — players find ${boxes.length === 1 ? 'it' : 'them'} by walking in.`);
 }
 
+/**
+ * The object's own name, which scenario files use to find it — 1.7 can spawn
+ * bots around every object carrying a label. Every object can have one,
+ * whatever its type, so the row is always there; empty means none. The game
+ * matches it exactly, capitals included, and several objects may share one.
+ */
+function labelRow(value) {
+  return `<div class="field"><span>Label</span>
+    <input type="text" id="f-label" maxlength="80" placeholder="none" spellcheck="false"
+      title="The name a scenario uses to find this object, for instance to spawn bots around it. The game matches it exactly, capitals included, and several objects may share one. Leave empty for none."
+      value="${escapeHtml(typeof value === 'string' ? value : '')}"></div>`;
+}
+
+/**
+ * Clearing a label writes null, which is how the game itself writes an object
+ * nobody named. An object that never had the key and is left empty gains
+ * nothing, so opening and closing the panel changes no bytes.
+ */
+function wireLabelRow(mesh) {
+  const input = $('f-label');
+  if (!input) return;
+  input.onchange = () => {
+    const had = Object.prototype.hasOwnProperty.call(mesh.userData.props || {}, 'label');
+    const before = mesh.userData.props?.label ?? null;
+    const next = input.value.trim() || null;
+    if (next === before) {
+      input.value = before ?? '';
+      return;
+    }
+    if (next === null && !had) return;
+    vp.setProp(mesh, 'label', next);
+    buildSelectionPanel();
+    commit();
+    toast(next ? `Label set to "${next}".` : 'Label cleared.');
+  };
+}
+
 function propRows(mesh) {
   const props = mesh.userData.props || {};
   const keys = Object.keys(props);
-  if (!keys.length) return '';
-  return keys
+  // The scale figure is the editor's own and never reaches a map file.
+  const label = mesh.userData.def.editorOnly ? '' : labelRow(props.label);
+  if (!keys.length) return label;
+  return label + keys
     .map((key, i) => {
+      // Drawn first, above, for every object; `i` still counts it so the ids
+      // below stay in step with `wirePropRows`.
+      if (key === 'label') return '';
       if (key === 'specificWeapon') return weaponRow(props[key]);
       if (key === 'enemyTypes') return enemyTypesRow(props[key]);
       if (key === 'behaviour') return behaviourRow(props[key]);
@@ -2506,8 +2552,10 @@ function wireMessageRows(mesh) {
 // a new upload made exactly the way the game makes one. See the CustomImage
 // entry in packs.js and the image section of modio.js.
 
-const IMAGE_ACCOUNT_NOTE = 'In the game, custom images are a feature of Spatial Ops business (manager) '
-  + 'accounts. The picture is its own public entry in the mod.io library, and the map only points at it.';
+const IMAGE_ACCOUNT_NOTE = 'A headset shows a custom image only if it is in your organisation\'s Custom Images '
+  + 'in the Spatial Ops Manager, and the Manager adds only images it uploads itself. Upload there, then pick the '
+  + 'image here under My images. Headsets outside an organisation show no custom images. The map only points at '
+  + 'the picture, which is its own public entry on mod.io.';
 
 /** A mod id as the row and the picker read it: a positive integer, or 0. */
 function imageIdOf(value) {
@@ -2710,9 +2758,10 @@ function openImagePicker({ current = 0, onPick, tab = 'browse' }) {
       nameRow.append(nameLabel, name);
       const status = document.createElement('p');
       status.className = 'hint';
-      status.textContent = `PNG or JPEG, up to ${IMAGE_MAX_BYTES / 1048576} MB and at least `
-        + `${IMAGE_MIN_SIZE.width} × ${IMAGE_MIN_SIZE.height} pixels — mod.io's own limits. `
-        + 'It is public once uploaded, like every image the game uploads.';
+      status.textContent = `PNG or JPEG, up to ${IMAGE_MAX_BYTES / 1048576} MB, from `
+        + `${IMAGE_MIN_SIZE.width} × ${IMAGE_MIN_SIZE.height} to ${IMAGE_MAX_SIZE.width} × ${IMAGE_MAX_SIZE.height} pixels. `
+        + 'It is public once uploaded. An image uploaded here will not show in a headset: only the Manager can '
+        + 'add an image to an organisation, and only one it uploads. To use an image in a game, upload it in the Manager.';
       const go = document.createElement('button');
       go.className = 'btn';
       go.type = 'button';
@@ -2814,6 +2863,9 @@ async function imageFileProblem(file) {
     if (width < IMAGE_MIN_SIZE.width || height < IMAGE_MIN_SIZE.height) {
       return `That image is ${width} × ${height}; mod.io needs at least ${IMAGE_MIN_SIZE.width} × ${IMAGE_MIN_SIZE.height}.`;
     }
+    if (width > IMAGE_MAX_SIZE.width || height > IMAGE_MAX_SIZE.height) {
+      return `That image is ${width} × ${height}; the Manager takes at most ${IMAGE_MAX_SIZE.width} × ${IMAGE_MAX_SIZE.height}.`;
+    }
   } catch {
     return 'That file could not be read as an image.';
   }
@@ -2840,13 +2892,14 @@ async function customImageReport() {
       bad.push(err?.status === 404 ? `${id} is not on mod.io` : `${id} could not be checked`);
     }
   }));
-  const parts = [`This map shows ${ids.length} custom image${ids.length === 1 ? '' : 's'}, each a separate public entry on mod.io that the map points at. Custom images show in the game on business (manager) accounts.`];
+  const parts = [`This map shows ${ids.length} custom image${ids.length === 1 ? '' : 's'}, each a separate public entry on mod.io that the map points at. A headset shows one only if it is in the organisation's Custom Images in the Manager.`];
   if (empty) parts.push(`${empty} frame${empty === 1 ? ' has' : 's have'} no image chosen.`);
   if (bad.length) parts.push(`Image ${bad.join('; image ')} — those frames will be empty.`);
   return parts.join(' ');
 }
 
 function wirePropRows(mesh) {
+  wireLabelRow(mesh);
   wireSpawnerRows(mesh);
   wireMessageRows(mesh);
   wireImageRow(mesh);
@@ -3059,6 +3112,12 @@ function buildRules() {
       `The game only offers ${modeByType(rs.type)?.name || rs.type} once the map has ` +
       `its objectives. Still to place: ${missing.join(', ')}. The rule set is kept ` +
       'and exported either way.';
+    frag.appendChild(w);
+  }
+  for (const text of modeAdvice(rs.type, placedTypes())) {
+    const w = document.createElement('p');
+    w.className = 'rs-warn';
+    w.textContent = text;
     frag.appendChild(w);
   }
 
@@ -3299,7 +3358,9 @@ function ruleRow(rs, f) {
   if (shown) bits.push(`game default ${shown}`);
   if (f.kind === INT && !f.duration) bits.push(`range ${f.min}–${f.max}`);
   if (!f.confirmed) {
-    bits.push("key name taken from the game's rule assets — no export has ever contained it");
+    bits.push(f.source
+      ? `new in Spatial Ops 1.7: ${f.source} — no export has contained it yet`
+      : "key name taken from the game's rule assets — no export has ever contained it");
   }
   if (!f.active) bits.push('not in effect with the current settings, but still written to the file');
   if (bad) bits.push(`outside the in-game range of ${f.min}–${f.max}`);
@@ -3673,6 +3734,15 @@ function objectRow(m, child) {
   const t = document.createElement('span');
   t.className = 't';
   t.textContent = m.userData.def.label;
+  // The object's own label beside the catalog name, so a named piece can be
+  // found without clicking through every crate.
+  const named = m.userData.props?.label;
+  if (typeof named === 'string' && named) {
+    const lbl = document.createElement('span');
+    lbl.className = 'lbl';
+    lbl.textContent = named;
+    t.append(lbl);
+  }
   if (away) {
     row.title = unseen
       ? 'Hidden. Click to bring the hidden objects into view, then right-click for Show.'
@@ -4015,12 +4085,22 @@ function alignShapeYaw(q, from, to) {
 }
 
 /**
+ * A piece's props with the label of the object it replaces. A label names the
+ * object rather than describing the piece it is drawn with, so it survives a
+ * change of piece; an object that never had one gains nothing.
+ */
+function withLabel(props, from) {
+  if (!from || !Object.prototype.hasOwnProperty.call(from, 'label')) return props;
+  return { ...(props || {}), label: from.label };
+}
+
+/**
  * Stand a new object where an old one was, for each `[mesh, def]` pair, and
  * take the old ones away. Returns how many were swapped.
  *
  * Shared by Replace, which points every one at the same entry, and by Swap
  * theme, which gives each its own — the same operation, differing only in how
- * the target is chosen.
+ * the target is chosen. Both keep the object's label.
  */
 function swapInPlace(pairs) {
   const live = pairs.filter(([m, def]) => def && vp.objects.includes(m));
@@ -4032,7 +4112,7 @@ function swapInPlace(pairs) {
     const next = vp.addObject({
       $type: def.objectType,
       type: def.type,
-      props: def.props ? { ...damageStyleFor(def, m.userData.props) } : undefined,
+      props: withLabel(def.props ? { ...damageStyleFor(def, m.userData.props) } : undefined, m.userData.props),
       position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
       dirty: true,
     });
@@ -4565,11 +4645,12 @@ async function importProjectFile(file) {
 
 async function importProjectBuffer(buffer, sourceName) {
   try {
-    const { mapText, ids, editor, layers } = await readProjectArchive(buffer);
+    const { mapText, ids, editor, layers, templateWalls } = await readProjectArchive(buffer);
     await loadMapText(mapText, sourceName);
     applyProjectIds(ids);
     applyEditorState(editor);
     project.layers = layers;
+    project.templateWalls = templateWalls;
     // A baseline taken after all of that, so the first Ctrl+Z does not quietly
     // undo the identities and the grouping that were just put back.
     undoStack = []; redoStack = []; current = snapshot();
@@ -5916,6 +5997,7 @@ async function openVenueExport() {
       anchors: (l.template.anchors || []).length,
       placed: l.placed,
       venue: true,
+      layer: l,
       space: spaces[i + 1] || {},
       apply: (n) => { l.name = n; },
     })),
@@ -5930,6 +6012,29 @@ async function openVenueExport() {
       + 'folder — each one is a whole playable map, carrying the objects from here and the '
       + 'spatial data of the venue it is for.';
   body.appendChild(intro);
+
+  // The template's walls: needed to align a venue, not always wanted in what it
+  // plays. Behind the design's own barriers they show as see-through patches.
+  const wallTotal = project.layers.reduce(
+    (n, l) => n + (l.template?.mapObjects || []).filter(isBoundaryObject).length, 0);
+  const notes = [];
+  if (wallTotal) {
+    const sw = document.createElement('label');
+    sw.className = 'flagopt';
+    sw.style.margin = '6px 0 2px';
+    sw.title = 'A venue template\'s boundary walls are the room\'s own walls, traced in the headset. '
+      + 'The game draws them as faint see-through walls, so where they stand behind the map\'s barriers '
+      + 'you can see through. Untick to leave them out of every venue\'s file; they stay in the editor.';
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.checked = project.templateWalls !== false;
+    tick.onchange = () => {
+      project.templateWalls = tick.checked;
+      for (const f of notes) f();
+    };
+    sw.append(tick, document.createTextNode('Keep the venue templates\' boundary walls in the exported maps'));
+    body.appendChild(sw);
+  }
 
   const list = document.createElement('div');
   list.className = 'scroll';
@@ -5973,6 +6078,18 @@ async function openVenueExport() {
       note.className = 'vnote';
       note.textContent = 'Never aligned. The map will sit wherever its own origin falls in this '
         + 'venue, which is almost certainly not where you want it.';
+      el.appendChild(note);
+    }
+    if (row.layer) {
+      const note = document.createElement('p');
+      note.className = 'vnote';
+      const redrawWalls = () => {
+        const n = droppedTemplateWalls(project, row.layer);
+        note.hidden = !n;
+        note.textContent = `${n} boundary wall${n === 1 ? '' : 's'} from the template left out of this file.`;
+      };
+      redrawWalls();
+      notes.push(redrawWalls);
       el.appendChild(note);
     }
     if (row.venue && strays) {
@@ -7400,6 +7517,21 @@ function wireAutosave() {
     refreshLayerPicker();
   };
 
+  $('b-scenario').onclick = () => $('scenariopick').click();
+  $('scenariopick').onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      loadedScenario = parseScenario(await f.text());
+    } catch (err) {
+      loadedScenario = null;
+      refreshScenario();
+      return toast(`${f.name}: ${err.message}`);
+    }
+    refreshScenario();
+  };
+
   $('cp-save').onclick = () => {
     const entry = takeCheckpoint('manual', true);
     toast(entry ? 'Checkpoint taken.' : 'Nothing has changed since the last checkpoint.');
@@ -8010,8 +8142,62 @@ function refreshAll() {
   refreshLayerPicker();
   refreshPreview();
   refreshStatus();
+  refreshScenario();
   $('b-undo').disabled = !undoStack.length;
   $('b-redo').disabled = !redoStack.length;
+}
+
+// -- scenario check -----------------------------------------------------------
+// A scenario file opened from disk and checked against the map as it stands.
+// Read from the meshes, not map.mapObjects, which is only as fresh as the last
+// export; the editor's own scale figure is no part of any map.
+
+let loadedScenario = null;
+
+const SCENARIO_MODE_NAMES = {
+  FreeForAll: 'Free For All', TeamDeathMatch: 'Team Deathmatch', CaptureTheFlag: 'Capture The Flag',
+  Domination: 'Domination', Survival: 'Co-op Survival',
+};
+
+function refreshScenario() {
+  const host = $('scenario-result');
+  if (!host) return;
+  host.replaceChildren();
+  if (!loadedScenario) return;
+  const objects = vp.objects
+    .filter((m) => !m.userData.def.editorOnly)
+    .map((m) => ({ type: m.userData.def.type, props: m.userData.props || {} }));
+  const r = checkScenario(loadedScenario, objects);
+  const line = (cls, text) => {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = text;
+    host.append(d);
+    return d;
+  };
+  line('sc-head ' + (r.fits ? 'ok' : 'bad'), r.fits
+    ? `${r.name} fits this map.`
+    : `${r.name} does not fit this map yet: the Manager would not offer it.`);
+  for (const m of r.modes) {
+    if (!r.sectioned && !m.playable) continue;
+    const name = SCENARIO_MODE_NAMES[m.mode] || m.mode;
+    line('sc-mode ' + (m.fits ? 'ok' : 'bad'), `${m.fits ? '✓' : '✗'} ${name}`);
+    if (!m.playable) line('sc-line', `The map cannot play it: it needs ${m.missing.join(', ')}.`);
+    for (const l of m.labels) {
+      if (l.count) line('sc-line', `"${l.label}" on ${l.count} object${l.count === 1 ? '' : 's'}`);
+      else if (l.dropped) line('sc-line bad', `"${l.label}" is only on objects ${name} drops when it loads the map`);
+      else line('sc-line bad', `"${l.label}" is on no object. Labels match exactly, capitals included.`);
+    }
+    if (m.playable && !m.labels.length) line('sc-line', 'Places no bots around labels.');
+  }
+  if (!r.sectioned) line('sc-line', 'The file has no mode sections, so it runs in whichever mode is played.');
+  const clear = document.createElement('button');
+  clear.className = 'btn ghost';
+  clear.type = 'button';
+  clear.style.marginTop = '6px';
+  clear.textContent = 'Close';
+  clear.onclick = () => { loadedScenario = null; refreshScenario(); };
+  host.append(clear);
 }
 
 function refreshStatus() {

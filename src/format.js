@@ -176,20 +176,41 @@ function dict(o) {
  *   JSON at least gives back the number as it was written — a marker id stays
  *   `7` rather than becoming `7.0`.
  */
-const ANCHOR_FLOAT_KEYS = new Set(['size', 'height']);
+//
+// 1.7 added a fourth shape: a **list of records**. A marker-set anchor carries
+// `markers`, one record per printed marker the headset has registered —
+// `{"id":2,"position":{...},"rotation":{...},"sampleCount":17,...,"weight":0.0}`
+// — and plain JSON writes that `0.0` as `0`. So a list whose items are objects
+// has each item walked by the same rules as the anchor itself, and a list of
+// scalars (`ids`) stays plain JSON. `weight` is a float, as the game's own
+// sample writes it; `id` and the three counts are ints and come back bare.
+const ANCHOR_FLOAT_KEYS = new Set(['size', 'height', 'weight']);
+
+function anchorValue(k, v) {
+  if (Array.isArray(v)) {
+    return v.length && v.every((x) => x && typeof x === 'object' && !Array.isArray(x))
+      ? `[${v.map(anchor).join(',')}]`
+      : JSON.stringify(v);
+  }
+  if (v && typeof v === 'object') return 'z' in v ? vec3(v) : vec2(v);
+  if (ANCHOR_FLOAT_KEYS.has(k) && typeof v === 'number') return f32(v);
+  return J(v);
+}
 
 function anchor(a) {
-  const fields = present(a).map((k) => {
-    const v = a[k];
-    let json;
-    if (Array.isArray(v)) json = JSON.stringify(v);
-    else if (v && typeof v === 'object') json = 'z' in v ? vec3(v) : vec2(v);
-    else if (ANCHOR_FLOAT_KEYS.has(k) && typeof v === 'number') json = f32(v);
-    else json = J(v);
-    return `${J(k)}:${json}`;
-  });
-  return `{${fields.join(',')}}`;
+  return `{${present(a).map((k) => `${J(k)}:${anchorValue(k, a[k])}`).join(',')}}`;
 }
+
+// -- top-level keys ---------------------------------------------------------
+// Everything `serializeMap` writes by name. A top-level key outside this list
+// is one a newer build added, and it is written back after `hasArUcoAnchor`,
+// in the order it came, as plain JSON. 1.7's `hasMarkerSetAnchor` is the first:
+// the game computes it on save and never reads it back, so keeping it costs
+// nothing and dropping it would make an untouched map re-export differently.
+const KNOWN_TOP_KEYS = [
+  'guid', 'version', 'name', 'author', 'source', 'createdTime', 'editedTime', 'playedTime',
+  'mapBoundsSize', 'ruleSets', 'anchors', 'mapObjects', 'navCloud', 'hasArUcoAnchor',
+];
 
 // -- map object subtypes ----------------------------------------------------
 // Most objects are a bare `MapObject`, but four subtypes carry extra fields,
@@ -198,6 +219,19 @@ function anchor(a) {
 // in a `props` object and written in the order below.
 
 export const BASE_OBJECT_KEYS = ['$type', 'type', 'position', 'rotation', 'scale'];
+
+// The base record has one more field, `label`, and the game writes it after
+// "scale", last of all, on every `$type`, subtypes included. It is the object's name for
+// scenario files, which find the objects they act on by this exact text — a
+// scenario can spawn bots around every object carrying a label. From 1.7 the
+// game writes `"label":null` on every object nobody named; maps from earlier
+// builds carry no key at all.
+//
+// It rides in `props` with the subtype extras, which is what lets every copy,
+// prefab, checkpoint and venue carry it without being told about it. Only the
+// writer treats it differently: after "scale" rather than before "type", `null`
+// kept as `null`, and nothing added to an object that never had the key.
+export const TRAILING_OBJECT_KEYS = ['label'];
 
 export const OBJECT_PROP_KEYS = {
   WeaponSpawnPoint: ['specificWeapon'],
@@ -233,7 +267,8 @@ export const OBJECT_PROP_KEYS = {
  */
 export function propKeysFor($type, props) {
   const known = OBJECT_PROP_KEYS[$type];
-  const carried = Object.keys(props || {});
+  // A trailing key belongs to the base record and has its own place after "scale".
+  const carried = Object.keys(props || {}).filter((k) => !TRAILING_OBJECT_KEYS.includes(k));
   if (!known) return carried;
   return [...known, ...carried.filter((k) => !known.includes(k))];
 }
@@ -270,10 +305,16 @@ export function serializeMap(map) {
       .filter((k) => o.props?.[k] !== undefined)
       .map((k) => `${J(k)}:${JSON.stringify(o.props[k])},`)
       .join('');
+    // null is written, since it is what the game itself writes for an object
+    // nobody named; a key the object never had (undefined) is not.
+    const trailing = TRAILING_OBJECT_KEYS
+      .filter((k) => o.props?.[k] !== undefined)
+      .map((k) => `,${J(k)}:${JSON.stringify(o.props[k])}`)
+      .join('');
     return (
       `{"$type":${J($type)},${extras}"type":${J(o.type)},` +
       `"position":${vec3(o.position)},"rotation":${vec3(o.rotation)},` +
-      `"scale":${vec3(o.scale)}}`
+      `"scale":${vec3(o.scale)}${trailing}}`
     );
   });
   parts.push(`"mapObjects":[${mo.join(',')}]`);
@@ -286,6 +327,9 @@ export function serializeMap(map) {
   );
 
   parts.push(`"hasArUcoAnchor":${map.hasArUcoAnchor ? 'true' : 'false'}`);
+  for (const [k, v] of Object.entries(map.extraTopLevel || {})) {
+    if (v !== undefined && !KNOWN_TOP_KEYS.includes(k)) parts.push(`${J(k)}:${JSON.stringify(v)}`);
+  }
   return `{${parts.join(',')}}`;
 }
 
@@ -361,8 +405,19 @@ export function parseMap(text) {
         }
       : defaultNavCloudStub(),
     hasArUcoAnchor: !!data.hasArUcoAnchor,
+    extraTopLevel: extraTopLevel(data),
     unknownVersion: data.version !== MAP_VERSION ? data.version : null,
   };
+}
+
+/** Top-level keys this module does not write by name, in file order. */
+function extraTopLevel(data) {
+  const out = {};
+  for (const k of Object.keys(data)) {
+    if (KNOWN_TOP_KEYS.includes(k)) continue;
+    Object.defineProperty(out, k, { value: data[k], enumerable: true, writable: true, configurable: true });
+  }
+  return out;
 }
 
 /**

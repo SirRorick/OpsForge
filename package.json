@@ -18,7 +18,9 @@
     "graft-fbx": "node tools/graft-fbx.mjs",
     "stage-assets": "node tools/stage-assets.mjs",
     "package": "node tools/package.mjs",
-    "mcp": "node tools/mcp-server.mjs"
+    "mcp": "node tools/mcp-server.mjs",
+    "check-skin": "node tools/check-skin.mjs",
+    "deploy-preview": "node tools/deploy-preview.mjs"
   },
   "engines": {
     "node": ">=18"

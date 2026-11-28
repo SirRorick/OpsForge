@@ -40,3 +40,8 @@ docs/security/
 # What `vercel link` writes beside a deploy: a short-lived OIDC token. Never committed.
 .env
 .env.local
+
+# _reference/ is the owner's private working directory: material the Spatial
+# Ops developers sent (a preview build of the game, sample maps), downloaded
+# mod.io skins and scenarios, notes. None of it is published.
+_reference/

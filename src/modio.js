@@ -370,16 +370,22 @@ export async function modioAddModfile(id, { zip, version, changelog, active = tr
 //   visible   1, no metadata blob
 //
 // The logo has mod.io's own limits, so the image does too: PNG or JPEG, at
-// most 8 MB, at least 512 x 288. Every image in the library meets them.
+// most 8 MB, at least 512 x 288. The Manager also refuses anything over
+// 2048 x 2048, so this does too. The headset reads the picture out of the
+// modfile, which holds the one image and nothing else, as the zip below does.
 //
-// **The game shows these on business (manager) accounts.** Whether it shows an
-// image uploaded by an ordinary account, or one uploaded from here, is not
-// known until somebody looks in a headset.
+// **What a headset will show** (Spatial Ops 1.7): only an image in the playing
+// organisation's Custom Images, which the Manager keeps (up to 30) and adds an
+// image to when it uploads one. A headset outside an organisation shows none.
+// So an upload from here is a real mod.io image that no headset will draw: the
+// working route is to upload in the Manager and pick the image here, under My
+// images.
 
 export const IMAGE_OBJECT_TAG = 'ImageObject';
 export const IMAGE_SUMMARY = 'Image for map object.';
 export const IMAGE_MAX_BYTES = 8 * 1048576;
 export const IMAGE_MIN_SIZE = { width: 512, height: 288 };
+export const IMAGE_MAX_SIZE = { width: 2048, height: 2048 };
 export const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg' };
 
 /** Whether a mod is an image rather than a map. */

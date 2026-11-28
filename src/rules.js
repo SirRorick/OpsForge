@@ -173,9 +173,9 @@ const OPTION_LABELS = {
   SniperRifle: 'Sniper Rifle',
   HealthKit: 'Health Kit',
   RiotShield: 'Riot Shield',
-  BlueTeam: 'Blue Team',
-  OrangeTeam: 'Orange Team',
-  PlayerLives: 'Individual',
+  Team1: 'Blue Team',
+  Team2: 'Orange Team',
+  IndividualLives: 'Individual',
   TeamLives: 'Team',
   Unlimited: 'Unlimited Lives',
 };
@@ -210,29 +210,34 @@ export function optionLabel(value) {
 const KEYS = {
   // --- Game ---------------------------------------------------------------
   // Seconds, one integer, entered through separate minute and second steppers.
-  // 10000 minutes and 59 seconds is the largest the two steppers can express.
+  // The Manager's scenario guide gives 10..43200, and 10..86399 in Survival.
+  // Game-written maps go past it -- a library Survival map carries 100000 --
+  // so, as everywhere here, the range bounds what is written, not what is
+  // read, and the editor keeps the most its two steppers can express. The
+  // other ceilings below are the game's own (the same guide, Spatial Ops 1.7).
   GameDuration: {
     kind: INT, label: 'Game duration', confirmed: true, duration: true,
     fallback: 300, min: 10, max: 10000 * 60 + 59, unit: 's',
   },
   PlayerRespawnTime: {
     kind: INT, label: 'Player respawn time', confirmed: true,
-    fallback: 3, min: 0, max: 10000, unit: 's',
+    fallback: 3, min: 0, max: 300000, unit: 's',
   },
   RespawnInvulnerabilityTime: {
     kind: INT, label: 'Respawn invulnerability', confirmed: true,
-    fallback: 3, min: 0, max: 10000, unit: 's',
+    fallback: 3, min: 0, max: 300000, unit: 's',
   },
-  // Only `Everyone` is confirmed — it is what the all-changed export wrote.
-  // `Off` is the default and so never appears in a file; the literal is a
-  // guess, and the only one that matters, since picking it writes it.
+  // The game's words are Off, Team1, Team2 and Everyone (Free For All offers
+  // Off and Everyone; the team modes all four), as the Manager's scenario guide
+  // lists them. OpsForge once offered `BlueTeam` / `OrangeTeam`, which the game
+  // cannot read; `ruleRepairs` puts them right.
   Permadeath: {
     kind: ENUM, label: 'FFA permadeath', confirmed: true,
     fallback: 'Off', options: ['Off', 'Everyone'],
   },
   TeamPermadeath: {
     kind: ENUM, label: 'Team permadeath', confirmed: true,
-    fallback: 'Off', options: ['Off', 'BlueTeam', 'OrangeTeam', 'Everyone'],
+    fallback: 'Off', options: ['Off', 'Team1', 'Team2', 'Everyone'],
   },
   SilentBotSpawning: { kind: BOOL, label: 'Silent bot spawning', confirmed: true, fallback: false },
   FriendlyFire: { kind: BOOL, label: 'Friendly fire', confirmed: true, fallback: false },
@@ -271,7 +276,7 @@ const KEYS = {
   // stops is not known, and 10000 is the general ceiling every other setting
   // here has, above anything the game has been seen to write.
   DominationObjective: {
-    kind: INT, label: 'Domination objective', confirmed: true, fallback: 100, min: 1, max: 10000,
+    kind: INT, label: 'Domination objective', confirmed: true, fallback: 100, min: 1, max: 100000,
   },
   FlagObjective: {
     kind: INT, label: 'Flags objective', confirmed: true, fallback: 10, min: 1, max: 10000,
@@ -279,29 +284,42 @@ const KEYS = {
   ShowDistanceToObjective: {
     kind: BOOL, label: 'Show distance to objective', confirmed: true, fallback: false,
   },
+
+  // --- New in 1.7 -----------------------------------------------------------
+  // Not confirmed in the sense above: no game-written map carries either yet.
+  // Both are 1.7 lobby rules (the 1.7 changelog): Flag respawn in Capture The
+  // Flag, on by default (off, each flag can be captured once and the match ends
+  // when all are taken); Start wave in Co-op Survival, 1 to 100, default 1.
+  // Replace `source` with `confirmed: true` once a 1.7 headset has written one.
+  FlagRespawn: {
+    kind: BOOL, label: 'Flag respawn', fallback: true,
+    source: 'a Spatial Ops 1.7 lobby rule, on by default',
+  },
+  SurvivalStartWave: {
+    kind: INT, label: 'Start wave', fallback: 1, min: 1, max: 100,
+    source: 'a Spatial Ops 1.7 lobby rule, 1 to 100',
+  },
   // The game writes `TeamLives` (8 game-written rule sets) and `Unlimited`
   // (29); `Permadeath` is in the in-game Rules Examples export. These replace
   // the guesses `Team` and `UnlimitedLives`, which the game never wrote.
   //
-  // Individual is the default and so never appears in a file. `PlayerLives` is
-  // its likely spelling -- the asset that shows the individual lives row is
-  // `PlayerLivesModeCondition`, as the team one is `TeamLivesModeCondition`
-  // for `TeamLives` -- but likely is not confirmed, so it is the fallback and
-  // not an option: "Default — Individual" in the dropdown removes the key,
-  // which plays exactly the same and writes no guess into anybody's map.
+  // Individual is the default and so never appears in a file. Its spelling is
+  // `IndividualLives` (the Manager's scenario guide), not the `PlayerLives`
+  // guessed here before; "Default — Individual" in the dropdown
+  // still removes the key, which is what the game itself writes for it.
   LifeMode: {
     kind: ENUM, label: 'Life mode', confirmed: true,
-    fallback: 'PlayerLives', options: ['TeamLives', 'Permadeath', 'Unlimited'],
+    fallback: 'IndividualLives', options: ['TeamLives', 'Permadeath', 'Unlimited'],
   },
   // Keyed as the game writes them, not as their assets are named: see the
   // header. 46 game-written rule sets carry PlayerMaxLives (1–20 seen), 8
   // carry TeamMaxLives, always beside `LifeMode: TeamLives`.
   PlayerMaxLives: {
-    kind: INT, label: 'Individual player lives', confirmed: true, fallback: 2, min: 1, max: 20,
-    when: (rs) => effectiveValue(rs, 'LifeMode') === 'PlayerLives',
+    kind: INT, label: 'Individual player lives', confirmed: true, fallback: 2, min: 1, max: 100000,
+    when: (rs) => effectiveValue(rs, 'LifeMode') === 'IndividualLives',
   },
   TeamMaxLives: {
-    kind: INT, label: 'Shared team lives', confirmed: true, fallback: 5, min: 1, max: 100,
+    kind: INT, label: 'Shared team lives', confirmed: true, fallback: 5, min: 1, max: 1000000,
     when: (rs) => effectiveValue(rs, 'LifeMode') === 'TeamLives',
   },
 
@@ -450,7 +468,7 @@ export const MODES = [
     fallbacks: { GameDuration: 180 },
     sections: {
       game: gameKeys(),
-      objectives: ['LifeMode', 'PlayerMaxLives', 'TeamMaxLives'],
+      objectives: ['LifeMode', 'TeamMaxLives', 'PlayerMaxLives', 'SurvivalStartWave'],
       weapon: WEAPON_KEYS, spawners: SPAWNER_KEYS, holsters: HOLSTER_KEYS,
     },
   },
@@ -468,7 +486,7 @@ export const MODES = [
     name: 'Capture The Flag',
     sections: {
       game: gameKeys({ permadeath: 'TeamPermadeath', spawnZones: true }),
-      objectives: ['FlagObjective', 'ShowDistanceToObjective'],
+      objectives: ['FlagObjective', 'FlagRespawn', 'ShowDistanceToObjective'],
       weapon: WEAPON_KEYS, spawners: SPAWNER_KEYS, holsters: HOLSTER_KEYS,
     },
   },
@@ -508,6 +526,7 @@ function describeField(mode, key, section) {
   field.confirmed = KEYS[key].confirmed === true;
   // A mode's own fallback beats the shared one, and only where it has one.
   if (mode.fallbacks && key in mode.fallbacks) field.fallback = mode.fallbacks[key];
+  if (mode.limits && key in mode.limits) Object.assign(field, mode.limits[key]);
   return field;
 }
 
@@ -796,9 +815,17 @@ export function overrideCount(ruleSet) {
 // The labels name the teams by colour, matching the library. `Team1` and
 // `Team2` are what the file says and never change; blue and orange are what the
 // game shows and what anyone building a map is actually looking at.
+//
+// These are what Spatial Ops 1.7 asks of a map: both spawn zones in the team
+// modes, both flags in Capture The Flag, any one of the three zones in
+// Domination, and **nothing at all** in Co-op Survival or Free For All. Survival used to ask for an enemy spawner
+// here; the game never did, and in 1.7 a scenario can bring the waves in at
+// random points or around labels with no spawner on the map. Without one the
+// game's own waves have nowhere to come from, which is MODE_ADVICE's job to
+// say, not this table's.
 export const MODE_REQUIREMENTS = {
   FreeForAll: [],
-  Survival: [{ label: 'an enemy spawner', types: ['EnemySpawnPoint'] }],
+  Survival: [],
   TeamDeathMatch: [
     { label: 'a blue team spawn zone', types: ['PlayerSpawnZoneTeam1'] },
     { label: 'an orange team spawn zone', types: ['PlayerSpawnZoneTeam2'] },
@@ -815,6 +842,24 @@ export const MODE_REQUIREMENTS = {
     { label: 'a capture zone', types: ['DominationZoneA', 'DominationZoneB', 'DominationZoneC'] },
   ],
 };
+
+/**
+ * What a mode probably wants without needing it: said, never enforced.
+ */
+export const MODE_ADVICE = {
+  Survival: [{
+    types: ['EnemySpawnPoint'],
+    text: 'No enemy spawner yet. The game offers Co-op Survival anyway, but its own waves come out of '
+      + 'the spawners, so without one only a scenario that spawns bots at random points or around '
+      + 'labels has any enemies to send.',
+  }],
+};
+
+/** The advice that applies to a mode on a map holding `present` types. */
+export function modeAdvice(type, present) {
+  const have = present instanceof Set ? present : new Set(present || []);
+  return (MODE_ADVICE[type] || []).filter((a) => !a.types.some((t) => have.has(t))).map((a) => a.text);
+}
 
 /**
  * What a mode still needs before the game would offer it. `present` is any set
@@ -880,7 +925,9 @@ export function modeTagsFor(ruleSets, present) {
 // the moment to rewrite it behind their back.
 
 const RENAMED_RULE_KEYS = { IndividualMaxLivesSurvival: 'PlayerMaxLives', MaxLivesSurvival: 'TeamMaxLives' };
-const RENAMED_LIFE_MODES = { Team: 'TeamLives', UnlimitedLives: 'Unlimited', Individual: undefined };
+const RENAMED_LIFE_MODES = { Team: 'TeamLives', UnlimitedLives: 'Unlimited', Individual: undefined, PlayerLives: undefined };
+// What an OpsForge before 2026-11-27 offered for one team's permadeath.
+const RENAMED_PERMADEATH = { BlueTeam: 'Team1', OrangeTeam: 'Team2' };
 const WEAPON_FLAG_KEYS = [...HOLSTER_KEYS, 'AllowedWeapons'];
 
 /**
@@ -903,6 +950,14 @@ export function ruleRepairs(ruleSets) {
       out.push({
         ...at, dict: 'enumValues', key: 'LifeMode', from: life, to,
         why: to ? `the game writes "${to}"` : 'Individual is the default, so the game writes nothing for it',
+      });
+    }
+    const team = rs.enumValues?.TeamPermadeath;
+    if (typeof team === 'string' && Object.hasOwn(RENAMED_PERMADEATH, team)) {
+      const to = RENAMED_PERMADEATH[team];
+      out.push({
+        ...at, dict: 'enumValues', key: 'TeamPermadeath', from: team, to,
+        why: 'the game spells it "' + to + '" and cannot read "' + team + '"',
       });
     }
     for (const key of WEAPON_FLAG_KEYS) {

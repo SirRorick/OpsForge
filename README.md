@@ -136,8 +136,14 @@ the server until something asks for them.
   and the map points at it by id — exactly how the game does it. **Choose…** in
   the inspector browses every public image, lists your own, takes an id, or
   uploads a new PNG or JPEG under your mod.io account the way the game uploads
-  one. The frame shows the real picture, whole and in proportion. In the game,
-  custom images are a feature of Spatial Ops business (manager) accounts.
+  one. The frame shows the real picture, whole and in proportion. **In the
+  game** a headset shows the picture only if it is in the organisation's Custom
+  Images in the Spatial Ops Manager (up to 30), and the Manager adds only the
+  images it uploads itself. So to use an image in a game, upload it in the
+  Manager, then pick it here under **My images** (signed in to mod.io with the
+  same account). An image uploaded from OpsForge is a real mod.io image, but no
+  headset will draw it, and headsets outside an organisation show no custom
+  images at all.
 - **Weapon spawners** are drawn holding the weapon they would produce, at the
   height and the angle the game holds it — across the crate rather than along
   it. A spawner offering several shows the longest, since that is the one whose
@@ -278,6 +284,15 @@ the inspector has seven digits in it.
 - Per-object settings where the game has them: which weapon a spawner holds,
   which of 13 enemy types an enemy spawn produces and how it behaves, which
   team a damage box belongs to and whether players can see it.
+- A **label** on any object: the name a scenario uses to find it, for instance
+  to spawn bots around every crate labelled `bot-spawn`. The game matches it
+  exactly, capitals included, and several objects may share one. A labelled
+  object shows its label beside its name in the outliner.
+- The Spatial Ops 1.7 rules: **Flag respawn** in Capture The Flag and **Start
+  wave** in Co-op Survival.
+- **Check a scenario** (Map tab): open a 1.7 scenario file and see whether the
+  Manager would offer it for this map: the modes it is for, and every label it
+  spawns bots around, on an object the mode keeps. It re-checks as you edit.
 - Paint the bot grid — the ground bots are allowed to walk on — and set the
   arena size.
 
@@ -544,6 +559,14 @@ and a placement per venue, and generate the files.
    one, so the room's own replace them rather than stand beside them. The map's
    own file keeps whatever it has, and the export screen says how many it left
    behind.
+
+   You can also leave the template's walls out altogether: untick **Keep the
+   venue templates' boundary walls** on the export screen. The game draws a
+   boundary as a faint see-through wall, so where a room's traced walls stand
+   just behind the map's own barriers they show as see-through patches. The
+   walls stay in the editor to align against; only the exported files lose
+   them. Walls you put into one venue by hand are yours and always go. The
+   choice is saved in the project.
 2. **Open → Map and venues.** One map, then a template per hall, each named for
    the map it will export as. The suggestion is `ARENA-01_[VEN1_HALL1]`, so a
    template called `VEN1_HALL1` in the headset arrives already named.
@@ -664,5 +687,9 @@ trackpad.
 - [docs/FORMAT.md](docs/FORMAT.md) — the map file format as it is currently
   understood, including which parts are confirmed and which are still
   inference.
+- [docs/SCENARIOS.md](docs/SCENARIOS.md) — how a 1.7 scenario meets a map, and
+  where the Manager's own authoring guide is.
+- [docs/SKINS.md](docs/SKINS.md) — what a 1.7 player skin needs, and
+  `npm run check-skin` to test one before it goes to a headset.
 
 Developed with the assistance of [Claude Code](https://claude.com/claude-code).
