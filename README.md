@@ -59,8 +59,20 @@ packs it needs.
 
 Leave the command prompt open while you work — closing it stops the server.
 
-Exported maps have **no file extension**. That is correct — copy the file
-straight into the game's maps folder.
+Exported maps have **no file extension**. That is correct.
+
+- **On a headset**, copy the file straight into the game's maps folder.
+- **With Spatial Ops Manager**, don't copy it into the Manager's maps folder on
+  the PC. The Manager empties that folder and downloads your organization's maps
+  again every time it starts or syncs, so the map is lost. Instead, either:
+  - copy it into the maps folder of a headset linked to your organization, then
+    open it in the game's map editor, align it and save. The save sends it to
+    your organization, and the Manager lists it the next time it starts or
+    syncs. The map stays private; or
+  - publish it from **Export** (this makes it public) and download it from the
+    Online Map Library. From 1.7 you can download it in the Manager's Library,
+    which adds it to your organization directly. On a headset, open it in the
+    map editor and save it, as above.
 
 ## Build your own copy from this repo
 
@@ -140,8 +152,9 @@ the server until something asks for them.
   game** a headset shows the picture only if it is in the organisation's Custom
   Images in the Spatial Ops Manager (up to 30), and the Manager adds only the
   images it uploads itself. So to use an image in a game, upload it in the
-  Manager, then pick it here under **My images** (signed in to mod.io with the
-  same account). An image uploaded from OpsForge is a real mod.io image, but no
+  Manager, then pick it here: under **My images** when signed in to the same
+  mod.io account as the Manager, or under **Library** or **By id** from any
+  account, since the map holds only the image's id. An image uploaded from OpsForge is a real mod.io image, but no
   headset will draw it, and headsets outside an organisation show no custom
   images at all.
 - **Weapon spawners** are drawn holding the weapon they would produce, at the
