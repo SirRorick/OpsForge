@@ -82,7 +82,7 @@ function skuViewer(canvas) {
   let assoc = null;
   let dragging = null;
   canvas.addEventListener('pointerdown', (e) => { dragging = e.clientX; canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener('pointermove', (e) => { if (dragging !== null) { yaw += (e.clientX - dragging) * 0.01; dragging = e.clientX; draw(); } });
+  canvas.addEventListener('pointermove', (e) => { if (dragging !== null) { yaw -= (e.clientX - dragging) * 0.01; dragging = e.clientX; draw(); } });
   canvas.addEventListener('pointerup', () => { dragging = null; });
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); dist *= e.deltaY > 0 ? 1.1 : 0.9; draw(); }, { passive: false });
 
