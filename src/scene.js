@@ -2944,6 +2944,24 @@ export class Viewport extends EventTarget {
   }
 
   /**
+   * A model, downloaded. A download the browser drops or cancels without an
+   * answer (no HTTP status: "Failed to fetch") is tried twice more; a missing
+   * file or a broken one is not. Seen in headless Edge on the software
+   * renderer, where long frames got the bench's first two models cancelled.
+   */
+  async _loadGltf(url) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this._gltf.loadAsync(url);
+      } catch (err) {
+        const dropped = err instanceof TypeError && !err.response && /fetch|network|load failed/i.test(err.message || '');
+        if (!dropped || attempt >= 2) throw err;
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
+    }
+  }
+
+  /**
    * Every part of a prefab worth drawing, baked into the prefab's own space.
    *
    * Most of a prefab is not the object: drag handles, a hologram shell a couple
@@ -2952,7 +2970,7 @@ export class Viewport extends EventTarget {
    * tools/measure-prefabs.mjs, which filters identically.
    */
   async _prefabParts(url, wanted = null) {
-    const gltf = await this._gltf.loadAsync(url);
+    const gltf = await this._loadGltf(url);
     const found = [];
     gltf.scene.updateWorldMatrix(true, true);
     gltf.scene.traverse((n) => {
