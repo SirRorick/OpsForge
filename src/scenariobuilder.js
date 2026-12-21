@@ -1653,13 +1653,13 @@ export function createScenarioBuilder(deps) {
     const resay = () => { says.textContent = swSayTrigger(t); };
     for (const e of ['input', 'change', 'click']) card.addEventListener(e, resay);
     if (bst.scrollTo === t) {
-      // The step may be drawn twice before the next frame: scroll to whichever card is on the page then.
+      // The step may be drawn twice in one go: scroll to whichever card is on the page once it is done.
       card.dataset.scrollMe = '1';
-      requestAnimationFrame(() => {
+      setTimeout(() => {
         if (bst.scrollTo !== t) return;
         bst.scrollTo = null;
         document.querySelector('.sb-event[data-scroll-me]')?.scrollIntoView({ block: 'start' });
-      });
+      }, 0);
     }
     const ev = t.onEvent;
     const inner = sbEl('div', { className: 'sb-event-body' });
