@@ -12,6 +12,7 @@ import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { geometryFor } from './placeholders.js';
+import { drawWordmark } from './wordmark.js';
 import { defFor, modelUrl, iconUrl, sameShapeFamily, damageBoxVisible } from './catalog.js';
 import {
   WEAPON_ICONS, WEAPON_ANY, WEAPON_MODELS, WEAPON_HOVER, parseWeapons, longestWeapon,
@@ -1058,35 +1059,6 @@ function flattenArea(area, parts) {
     geometry.scale(1, scale, 1);
     return { ...p, geometry, opacity: area.opacity ?? 1 };
   });
-}
-
-/**
- * The top bar's own wordmark — "Ops" in the editor's body colour, "Forge" in
- * its accent gold, both in Barlow Condensed bold, matching `.brand` in
- * `index.html` — stamped bottom right of a `captureMapImage` shot, in a drop
- * shadow dark enough to read over a bright render and light enough not to
- * fight a dark one.
- */
-function drawWordmark(ctx, w, h) {
-  const size = Math.round(h * 0.05);
-  const pad = Math.round(h * 0.035);
-  const font = (style) => `${style} ${size}px "Barlow Condensed","Arial Narrow",sans-serif`;
-
-  ctx.font = font('700');
-  const opsWidth = ctx.measureText('Ops').width;
-  const forgeWidth = ctx.measureText('Forge').width;
-  const x = w - pad - opsWidth - forgeWidth;
-  const y = h - pad;
-
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.shadowColor = 'rgba(0,0,0,0.65)';
-  ctx.shadowBlur = size * 0.25;
-  ctx.fillStyle = '#D6E3EB';
-  ctx.fillText('Ops', x, y);
-  ctx.fillStyle = '#E8C547';
-  ctx.fillText('Forge', x + opsWidth, y);
-  ctx.shadowBlur = 0;
 }
 
 // -- what counts as standing on something -------------------------------------

@@ -8181,18 +8181,8 @@ const managerDeps = () => ({
     .filter((m) => !m.userData.def.editorOnly)
     .map((m) => ({ type: m.userData.def.type, props: m.userData.props || {} })),
   captureMapImage: () => vp.captureMapImage(),
-  chooseImage: (done) => {
-    const input = $('logopick');
-    input.onchange = () => {
-      const f = input.files?.[0];
-      input.value = '';
-      if (!f) return;
-      if (!IMAGE_TYPES[f.type]) { toast('Only PNG and JPEG pictures can be used.', true); return; }
-      if (f.size > IMAGE_MAX_BYTES) { toast('That picture is over the 8 MB mod.io allows.', true); return; }
-      done(f);
-    };
-    input.click();
-  },
+  // Cropped to 16:9 and badged, the same as a map's own picture.
+  chooseImage: (done) => pickCustomLogo(done),
   onProjectChange: () => {},
   // The studio: the scenario editor's own workspace, its themes and a play test.
   enterStudio: () => studio?.enter(),

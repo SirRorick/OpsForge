@@ -422,7 +422,10 @@ a map, so they have a tab of their own.
   Scenarios → Add scenario. **Publish** puts it on mod.io under your own
   account, in the same shape the Manager publishes one, so any Manager finds it
   in its Online Library (cloud icon → SCENARIOS) and downloads it. Publishing
-  again updates the same entry.
+  again updates the same entry. Its picture is a title card, this map's view or
+  a picture of your own, cropped to fill and badged with OpsForge in the corner
+  the way a map's is; an entry you publish again keeps its picture unless you
+  choose another.
 - **The studio.** **Studio**, beside **Map** in the top bar, is the second
   workspace: the scenario down the left, and on the right the map, an effects
   bench, a turntable of the guns and gear, or a play test.
@@ -457,7 +460,8 @@ a map, so they have a tab of their own.
   humanoid needs, the hierarchy) plus the Manager's guidance on triangles and
   textures; shows it, turnable, with the team colour on the meshes that take
   it; lets you choose those meshes; and publishes it, or a new version of your
-  own, with a picture drawn from the model. A Manager adds it to its
+  own, with a picture drawn from the model and badged with OpsForge in the
+  corner like a map's. A Manager adds it to its
   organisation from its Online Library (cloud icon → SKINS → Add).
 - **Accounts.** OpsForge publishes under the mod.io account you sign in with,
   and that account is all it knows. Scenarios and skins reach an organisation

@@ -77,7 +77,8 @@ zip of both), or any skin on mod.io, and OpsForge:
 - lets you choose those meshes, rewriting only `teamColoredRenderers` in the
   manifest (the Manager's "Meshes colored by team");
 - downloads the pair, or publishes it (a new version of your own entry, or a
-  new entry) with a picture drawn from the preview, as the Manager draws one.
+  new entry) with a picture drawn from the preview, as the Manager draws one,
+  with OpsForge in the corner as on a map's picture.
 
 It does not import FBX. The manifest is a Unity humanoid Avatar description
 that only the Manager writes, and a rig the headset cannot build is a skin that

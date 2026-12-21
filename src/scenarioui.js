@@ -28,6 +28,7 @@ import {
 } from './scenarioschema.js';
 import { validateScenario, scenarioDeclaredTags, scenarioSummary } from './scenariocheck.js';
 import { checkScenario } from './scenario.js';
+import { drawWordmark } from './wordmark.js';
 import { sceDescribeTrigger } from './scenarioengine.js';
 import {
   modioToken, modioCachedUsername, modioSearchTagged, modioMyTagged, modioFetchModFiles, modioBlobOf,
@@ -184,7 +185,7 @@ const scuNum = (s, int) => {
   return int ? Math.trunc(n) : n;
 };
 
-/** Draw the default picture for a scenario: 1280 x 720, its name and modes. */
+/** Draw the default picture for a scenario: 1280 x 720, its name and modes, badged. */
 export async function scenarioCardImage(data) {
   const c = document.createElement('canvas');
   c.width = 1280;
@@ -226,6 +227,7 @@ export async function scenarioCardImage(data) {
     g.fillText(label, x + 20, 640);
     x += w + 16;
   }
+  drawWordmark(g, 1280, 720);
   return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
 }
 

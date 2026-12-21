@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 const ROOT = dirname(fileURLToPath(import.meta.url));
 export const ORDER = [
   'version.js',
-  'unity.js', 'align.js', 'rules.js', 'format.js', 'publish.js', 'zip.js', 'modio.js', 'packs.js', 'catalog.js',
+  'unity.js', 'align.js', 'rules.js', 'format.js', 'publish.js', 'zip.js', 'wordmark.js', 'modio.js', 'packs.js', 'catalog.js',
   'looks.js', 'gametypes.js', 'themeschema.js', 'themesdf.js', 'themecheck.js', 'themestarters.js',
   'scenarioschema.js', 'scenariocheck.js', 'scenario.js', 'scenarioengine.js', 'skin.js', 'prefablib.js',
   'ai.js', 'link.js', 'assistant.js', 'library.js',

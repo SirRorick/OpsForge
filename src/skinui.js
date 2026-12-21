@@ -26,6 +26,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { checkSkin, setTeamRenderers, pairSkinFiles, skinNodePaths } from './skin.js';
 import { zipRead, zipWrite, zipLooksLikeArchive } from './zip.js';
+import { wordmarkedBlob } from './wordmark.js';
 import {
   modioToken, modioCachedUsername, modioSearchTagged, modioMyTagged, modioFetchModFiles, modioPublishSkin,
   modioListingProblem, modioUrlOrNull, SKIN_TAG, MODIO_NAME_MAX, MODIO_SUMMARY_MAX,
@@ -151,7 +152,8 @@ function skuViewer(canvas) {
     camera.aspect = 1280 / 720;
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);
-    const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+    // Badged like a map's thumbnail: the card's corner is OpsForge's credit.
+    const blob = await wordmarkedBlob(canvas, 1280, 720);
     renderer.setSize(...keep, false);
     draw();
     return blob;

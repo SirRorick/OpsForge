@@ -53,7 +53,8 @@ the studio** opens the same place.
   enters a map file.
 - **Save file** writes the `.json` for Library → folder icon → SCENARIOS → Add
   scenario. **Publish** puts it on mod.io, and publishing one of your own again
-  updates the same entry.
+  updates the same entry. The picture (a title card, this map's view, or one of
+  your own, cropped to fill) carries OpsForge in the corner, as a map's does.
 
 `src/scenarioschema.js` is the guide as data, `src/scenariocheck.js` the
 check, `src/scenario.js` the map's side, `src/scenarioengine.js` the rules
