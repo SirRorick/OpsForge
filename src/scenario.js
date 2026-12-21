@@ -81,15 +81,36 @@ function waveLabels(waves) {
   return out;
 }
 
-/** Labels any trigger's spawnBot places bots around. These apply in every mode. */
+/**
+ * Labels the triggers need on the map, in every mode: each spawnBot placed
+ * around a label, and each setMapObject that sets a labelled object's health
+ * (one that sets only the sound need not find its label).
+ */
 function triggerLabels(triggers) {
   const out = new Set();
   for (const t of Array.isArray(triggers) ? triggers : []) {
     for (const a of Array.isArray(t?.actions) ? t.actions : []) {
       if (a?.action === 'spawnBot' && isLabelPlacement(a)) out.add(a.label);
+      if (a?.action === 'setMapObject' && scenarioText(a.label) && a.health !== undefined) out.add(a.label);
     }
   }
   return out;
+}
+
+/**
+ * Labels that only set damage boxes' sound: the scenario's mapObjects block and
+ * any sound-only setMapObject. The Manager never checks these against the map;
+ * a missing one silences nothing. Reported so the editor can say so.
+ */
+export function scenarioSoundLabels(scenario) {
+  const out = new Set();
+  for (const e of Array.isArray(scenario?.mapObjects) ? scenario.mapObjects : []) if (scenarioText(e?.label)) out.add(e.label);
+  for (const t of Array.isArray(scenario?.triggers) ? scenario.triggers : []) {
+    for (const a of Array.isArray(t?.actions) ? t.actions : []) {
+      if (a?.action === 'setMapObject' && scenarioText(a.label) && a.health === undefined) out.add(a.label);
+    }
+  }
+  return [...out].sort();
 }
 
 /**
@@ -139,10 +160,15 @@ export function checkScenario(scenario, objects) {
   // map when there is at least one mode the map plays with every label found.
   for (const m of modes) m.fits = m.playable && m.labels.every((l) => l.count > 0);
   const sectioned = !!(scenario.modes && Object.keys(scenario.modes).length);
+  const sound = scenarioSoundLabels(scenario).map((label) => ({
+    label,
+    boxes: (objects || []).filter((o) => o.props?.label === label && /^DamageBox/.test(o.type)).length,
+  }));
   return {
     name: scenarioText(scenario.name) || scenarioText(scenario.id) || 'Scenario',
     sectioned,
     modes,
+    sound,
     fits: modes.some((m) => m.fits),
   };
 }

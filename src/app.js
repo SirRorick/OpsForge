@@ -29,6 +29,7 @@ import {
   INT, BOOL, ENUM, FLAGS,
 } from './rules.js';
 import { createScenarioWorkspace } from './scenarioui.js';
+import { createStudio } from './studio.js';
 import { openSkinDialog } from './skinui.js';
 import {
   newProject, newLayer, rebaseLayers, projectVariants, venueMapName, duplicateName, droppedTemplateWalls,
@@ -2273,7 +2274,7 @@ const PROP_LABELS = {
 };
 
 /** Props with a row of their own; `propRows` leaves these to the builders below. */
-const SPECIAL_PROPS = ['specificWeapon', 'enemyTypes', 'behaviour', 'content', 'showInGame', 'modId', 'label'];
+const SPECIAL_PROPS = ['specificWeapon', 'enemyTypes', 'behaviour', 'content', 'showInGame', 'modId', 'label', 'sound'];
 
 /** Every value the catalog has ever seen for a property, for the datalist. */
 function propSuggestions(key) {
@@ -2363,11 +2364,14 @@ function showInGameRow(value) {
  * colour, or the game's own "Invisible" — so the choice that matters is a tick,
  * and the colour it goes back to is the one its key stands for.
  */
-function damageVisibleRow(value) {
+function damageVisibleRow(value, sound) {
   const on = value !== DAMAGE_STYLE_INVISIBLE;
   return `<label class="mtick" title="Unticked, the box still does damage but the game does not draw it — players find it by walking into it">
     <input type="checkbox" id="f-dmgvisible"${on ? ' checked' : ''}>
-    <span>Visible to players</span></label>`;
+    <span>Visible to players</span></label>
+    <label class="mtick" title="A shown damage box plays a warning sound only the other team hears. A scenario's mapObjects block can override this while it is loaded.">
+    <input type="checkbox" id="f-dmgsound"${sound !== false ? ' checked' : ''}>
+    <span>Plays its warning sound</span></label>`;
 }
 
 function wireDamageVisibleRow(mesh) {
@@ -2376,6 +2380,27 @@ function wireDamageVisibleRow(mesh) {
   tick.onchange = () => {
     setDamageBoxesVisible([mesh], tick.checked);
   };
+  const sound = $('f-dmgsound');
+  if (sound) sound.onchange = () => setDamageBoxSound(mesh, sound.checked);
+}
+
+/**
+ * The map file's sound switch on a damage box (1.7.22015): on unless switched
+ * off. Off writes `"sound": false` after `style`; switching back on removes a
+ * key the box never had, so an untouched box keeps its bytes.
+ */
+function setDamageBoxSound(mesh, on) {
+  const props = mesh.userData.props || {};
+  const wrote = typeof mesh.userData.raw === 'string' && /"sound"\s*:/.test(mesh.userData.raw);
+  if (on && !wrote) {
+    const { sound, ...rest } = props;
+    void sound;
+    mesh.userData.props = rest;
+    vp.markDirty(mesh);
+    vp.emit('change');
+  } else vp.setProp(mesh, 'sound', on);
+  commit();
+  toast(on ? 'The damage box plays its warning sound.' : 'The damage box is silent. A scenario\'s mapObjects block can still switch it on.');
 }
 
 /** Show or hide damage boxes in the game. One undo step for the lot. */
@@ -2445,7 +2470,8 @@ function propRows(mesh) {
       if (key === 'behaviour') return behaviourRow(props[key]);
       if (key === 'content') return messageRow(props[key]);
       if (key === 'showInGame') return showInGameRow(props[key]);
-      if (key === 'style' && mesh.userData.def.field) return damageVisibleRow(props[key]);
+      if (key === 'style' && mesh.userData.def.field) return damageVisibleRow(props[key], props.sound);
+      if (key === 'sound') return '';
       if (key === 'modId') return imageRow(props[key]);
       const label = PROP_LABELS[key] || key;
       const list = propSuggestions(key);
@@ -4358,6 +4384,8 @@ function wireKeyboard() {
     // otherwise nudge the selection about while you walked over it, and Escape
     // would clear it on the way out.
     if (vp.previewing) return;
+    // The studio has the map out of sight: its shortcuts would edit what nobody can see.
+    if (studio?.on) return;
     const mod = e.ctrlKey || e.metaKey;
 
     // The replace panel is waiting for a drag, so Escape belongs to it before
@@ -8144,6 +8172,7 @@ function refreshAll() {
 // editor's own scale figure is no part of any map.
 
 let scenarioWs = null;
+let studio = null;
 
 const managerDeps = () => ({
   $, openDialog, closeDialog, toast, downloadBlob,
@@ -8165,11 +8194,25 @@ const managerDeps = () => ({
     input.click();
   },
   onProjectChange: () => {},
+  // The studio: the scenario editor's own workspace, its themes and a play test.
+  enterStudio: () => studio?.enter(),
+  startGuided: () => studio?.startGuided(),
+  onScenarioChange: () => studio?.changed(),
+  onSection: (key) => studio?.section(key),
 });
 
 function wireManagerTab() {
-  scenarioWs = createScenarioWorkspace(managerDeps());
+  const deps = managerDeps();
+  scenarioWs = createScenarioWorkspace(deps);
+  studio = createStudio({ $, vp, scn: scenarioWs, toast, resize, mapObjects: deps.mapObjects });
   $('b-skins').onclick = () => openSkinDialog(managerDeps());
+  const sync = () => {
+    $('b-ws-map').classList.toggle('on', !studio.on);
+    $('b-studio').classList.toggle('on', studio.on);
+  };
+  $('b-ws-map').onclick = () => { studio.leave(); sync(); };
+  $('b-studio').onclick = () => { studio.enter(); sync(); };
+  vp.addEventListener('preview', sync);
 }
 
 function refreshScenario() {

@@ -404,11 +404,11 @@ a map, so they have a tab of their own.
   that end on a wipe-out, first to three, a starting loadout, a medic on each
   team, growing Survival waves, bots around a labelled object. **Open file** and
   **From mod.io** open one you already have, or anybody's published one.
-- **Edit** opens the scenario over the viewport: a form for every part of it,
-  built from the Manager's scenario authoring guide, and the raw JSON beside it.
-  The two are the same file, so either can be used and switching loses
-  nothing. Labels on the map and the tags the scenario declares are offered as
-  you type.
+- **Edit in the studio** opens the scenario in the **Studio** (below): a form
+  for every part of it, built from the Manager's scenario authoring guide, and
+  the raw JSON. The two are the same file, so either can be used and switching
+  loses nothing. Labels on the map and the tags the scenario declares are
+  offered as you type.
 - **It is checked as you type, the way the Manager checks it when it is
   added**: the guide's import checks in the guide's order, so the first error
   shown is the one the Manager would show, followed by the rest and by the
@@ -423,6 +423,33 @@ a map, so they have a tab of their own.
   account, in the same shape the Manager publishes one, so any Manager finds it
   in its Online Library (cloud icon → SCENARIOS) and downloads it. Publishing
   again updates the same entry.
+- **The studio.** **Studio**, beside **Map** in the top bar, is the second
+  workspace: the scenario down the left, and on the right the map, an effects
+  bench, a turntable of the guns and gear, or a play test.
+  - **Guided, step by step** writes a scenario from a few questions: what kind
+    of match, its name, modes, timings, teams, weapons, look, and what should
+    happen in it (kill streaks called out, overtime, a penalty for walking into
+    a wall, a call when the flag is taken…). A **Checklist** then says what is
+    left, each line opening the section that does it.
+  - **Themes** restyle the effects and the guns: deaths, tracers, muzzle
+    flashes, impacts, hits, explosions, rockets, every gun and piece of gear
+    part by part, the pickup holograms and the kill confirm. Start blank or
+    from Ember, Neon grid or Frost. **Look** says who wears which: the whole
+    scenario, a team, a player, a tag or a skin. Each change shows on the bench
+    straight away: an effect on a loop at 1, 5 or 15 m in each team's colour,
+    or a gun turning, firing, as either hologram.
+  - **Play test ▶** plays the scenario on this map in first person, with lobby
+    bots, from the lobby to the result: rules, scoring, rounds, waves and
+    triggers as the guide describes them, effects in each player's theme, and a
+    log of what each trigger did. Bot strength and some timings are OpsForge's
+    stand-ins, not the game's numbers. Arrows or WASD walk, the mouse looks and
+    shoots, <kbd>R</kbd> reloads, <kbd>E</kbd> grabs, <kbd>Q</kbd> drops,
+    <kbd>1</kbd>–<kbd>9</kbd> switch, <kbd>Tab</kbd> shows scores, <kbd>Esc</kbd>
+    comes back.
+  - **Manager** picks the build the file is for. Themes, the damage boxes'
+    warning sound and the newest trigger events need Manager 1.7.22015; written
+    for 1.7.21842, anything it would refuse is an error. Publishing a scenario
+    with a theme also tags it `VFX Themes`, so people looking for themes find it.
 - **Player skins.** A skin is the character model other players see you as.
   The Manager makes one from an FBX, writing the model and the humanoid rig the
   headset needs. Open that pair here, or any skin on mod.io, and OpsForge
@@ -770,6 +797,8 @@ trackpad.
   inference.
 - [docs/SCENARIOS.md](docs/SCENARIOS.md) — how a 1.7 scenario meets a map, and
   where the Manager's own authoring guide is.
+- [docs/THEMES.md](docs/THEMES.md) — what a 1.7 theme can restyle, the bench,
+  and what it only approximates.
 - [docs/SKINS.md](docs/SKINS.md) — what a 1.7 player skin needs, and
   `npm run check-skin` to test one before it goes to a headset.
 

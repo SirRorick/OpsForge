@@ -23,8 +23,11 @@ import {
   SCN_GROUP_KEYS, SCN_STANDINGS, SCN_SECTION_KEYS, SCN_WIN_CONDITIONS, SCN_WEAPON_SETTINGS, SCN_BOT_GROUPS,
   SCN_BOT_PARAMS, SCN_EVENTS, SCN_CONDITIONS, SCN_COMPARES, SCN_CONDITION_KEYS, SCN_ACTIONS, SCN_TARGET_KEYS,
   SCN_TEAM_RULES, SCN_COUNTER_PER, SCN_COUNTER_KEYS, SCN_HOOK_KEYS, SCN_TRIGGER_KEYS, SCN_TOP_KEYS,
+  SCN_DURING, SCN_MAP_OBJECT_KEYS, SCN_SKIN_THEME_KEYS, SCN_MANAGER_LATEST, SCN_NEW_TOP_KEYS, SCN_NEW_TRIGGER_KEYS,
   scnIsRole, scnIsSlot,
 } from './scenarioschema.js';
+import { checkTheme, thParseJson, thDuplicatesUnder, thByteLength } from './themecheck.js';
+import { TH_MAX_BYTES } from './themeschema.js';
 
 const SCV_INT32 = 2147483647;
 const scvIsObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -35,7 +38,7 @@ const scvList = (a) => a.join(', ');
 const scvJoin = (path, key) => (typeof key === 'number' ? `${path}[${key}]` : path ? `${path}.${key}` : key);
 const SCV_ORDERING = ['>=', '<=', '>', '<'];
 const SCV_SCOPE_KEYS = ['scopeType', 'id', 'label', 'required', 'maxPlayers', 'team', 'name', 'applyNameAtMatchStart',
-  'stats', 'scaler', 'holsters', 'rules'];
+  'stats', 'scaler', 'holsters', 'rules', 'theme'];
 const SCV_SCALER_KEYS = ['count', 'parameter', 'operation', 'value', 'range', 'min', 'max'];
 const SCV_WAVES_BLOCK_KEYS = ['overrideWaves', 'botTypeCost', 'base', 'scaler', 'waves'];
 const SCV_SCORING_KEYS = ['overrideScoring', 'kill', 'wave', 'death'];
@@ -71,18 +74,22 @@ function scvRelax(text) {
 
 /**
  * Check a scenario's text as the Manager's importer would.
- *   { ok, data, errors: [{ step, path, message }], warnings: [{ path, message }] }
+ *   { ok, data, errors: [{ step, path, message }], warnings: [{ path, message }], themes }
  * `ok` means no error. `data` is the parsed object, or null when it would not
- * parse. Never throws.
+ * parse. `themes` holds each theme's own check (themecheck.js), by name.
+ * `manager` is the build the file is meant for: 22015 (the default, the
+ * 2026-12-09 guide) or 21842, which refuses every key 22015 added.
+ * Never throws.
  */
-export function validateScenario(text) {
+export function validateScenario(text, { manager = SCN_MANAGER_LATEST } = {}) {
   const errors = [];
   const warnings = [];
+  const themes = {};
   const err = (step, path, message) => errors.push({ step, path: path || '', message });
   const warn = (path, message) => warnings.push({ path: path || '', message });
   const done = (data) => {
     errors.sort((a, b) => a.step - b.step);
-    return { ok: !errors.length, data, errors, warnings };
+    return { ok: !errors.length, data, errors, warnings, themes };
   };
 
   if (typeof text !== 'string' || !text.trim()) {
@@ -111,15 +118,124 @@ export function validateScenario(text) {
     return done(null);
   }
 
-  const cx = { err, warn, data };
+  const strict = thParseJson(text);
+  const duplicates = strict.error ? [] : strict.duplicates;
+  for (const d of duplicates) warn(d, 'is written twice. The Manager reads the last one; keep one.');
+  const cx = { err, warn, data, manager, themes, duplicates };
   scvCheckFile(cx);
   const counters = scvCheckCounters(cx);
   scvCheckBlocks(cx, 'weapons');
   scvCheckBlocks(cx, 'bots');
+  scvCheckMapObjects(cx);
   scvCheckTriggers(cx, counters);
   scvCheckModes(cx, counters);
+  scvCheckThemes(cx, errors.length === 0);
   scvPitfalls(cx, counters);
   return done(data);
+}
+
+// -- §2.2 theme names (step 2) and §10.6 the themes themselves ---------------
+
+/** "id/name" -> { id, name }; a plain name -> { name }; malformed -> null. */
+export function scenarioThemeRef(v) {
+  if (typeof v !== 'string') return null;
+  const i = v.indexOf('/');
+  if (i < 0) return v.trim() ? { name: v } : null;
+  const id = v.slice(0, i), name = v.slice(i + 1);
+  if (!id.trim() || !name.trim() || name.includes('/')) return null;
+  return { id, name };
+}
+
+function scvThemeName(cx, v, path, names) {
+  if (typeof v !== 'string') { cx.err(2, path, `${scvQ(v)}: a theme is named, "theme name" or "scenario id/theme name", never written here.`); return; }
+  const ref = scenarioThemeRef(v);
+  if (!ref) { cx.err(2, path, `${scvQ(v)} is not a theme's name, nor "scenario id/theme name" for another scenario's theme.`); return; }
+  if (ref.id === undefined && !names.includes(v)) {
+    const near = names.find((n) => n.toLowerCase() === v.toLowerCase());
+    cx.err(2, path, `${scvQ(v)} is not one of this file's themes (${names.length ? names.map(scvQ).join(', ') : 'it has none'})${near ? `; names are matched exactly, did you mean ${scvQ(near)}?` : ''}.`);
+  }
+}
+
+function scvCheckThemeNames(cx) {
+  const { data } = cx;
+  const names = [];
+  if (data.themes !== undefined) {
+    if (!scvIsObj(data.themes)) cx.err(1, 'themes', "'themes' is an object of themes, each under its name.");
+    else for (const [n, t] of Object.entries(data.themes)) {
+      if (!n.trim()) cx.err(2, 'themes', 'A theme needs a name that is not blank.');
+      else if (n.includes('/')) cx.err(2, `themes.${n}`, `${scvQ(n)}: a theme's name must not contain "/", which separates a scenario id from a theme name.`);
+      else if (!scvIsObj(t)) cx.err(2, `themes.${n}`, `${scvQ(n)} must be a theme (a JSON object), not ${t === null ? 'null' : typeof t === 'string' ? 'text' : scvQ(t)}.`);
+      else names.push(n);
+    }
+  }
+  if (data.theme !== undefined) scvThemeName(cx, data.theme, 'theme', names);
+  if (scvIsObj(data.modes)) {
+    for (const [m, sec] of Object.entries(data.modes)) {
+      (Array.isArray(sec?.scopes) ? sec.scopes : []).forEach((sc, i) => {
+        if (scvIsObj(sc) && sc.theme !== undefined) scvThemeName(cx, sc.theme, `modes.${m}.scopes[${i}].theme`, names);
+      });
+    }
+  }
+  if (data.skinThemes !== undefined) {
+    if (!Array.isArray(data.skinThemes)) { cx.err(1, 'skinThemes', "'skinThemes' is a list of { skin, theme }."); return; }
+    const seen = new Map();
+    data.skinThemes.forEach((e, i) => {
+      const p = `skinThemes[${i}]`;
+      if (!scvIsObj(e)) { cx.err(2, p, 'An entry is { "skin": <mod id or name>, "theme": "<theme>" }.'); return; }
+      scvKeys(cx, e, SCN_SKIN_THEME_KEYS, p, 'a skinThemes entry');
+      const skin = e.skin;
+      if (skin === undefined || skin === null || (typeof skin === 'string' && !skin.trim()) || (typeof skin !== 'string' && typeof skin !== 'number')) {
+        cx.err(2, `${p}.skin`, "give the skin's mod.io id, or its name as the lobby's skin list shows it.");
+      } else {
+        const key = typeof skin === 'number' || /^\d+$/.test(skin.trim()) ? `#${Number(skin)}` : skin.trim().toLowerCase();
+        if (seen.has(key)) cx.err(2, `${p}.skin`, `${scvQ(String(skin))} is listed twice (also skinThemes[${seen.get(key)}]); keep one entry per skin.`);
+        else seen.set(key, i);
+      }
+      if (e.theme === undefined) cx.err(2, `${p}.theme`, 'needs a theme for this skin.');
+      else scvThemeName(cx, e.theme, `${p}.theme`, names);
+    });
+  }
+}
+
+/** §10.6: every theme in themes, after every other check. */
+function scvCheckThemes(cx) {
+  const { data } = cx;
+  if (!scvIsObj(data.themes)) return;
+  for (const [name, theme] of Object.entries(data.themes)) {
+    if (!scvIsObj(theme) || !name.trim() || name.includes('/')) continue;
+    const dups = thDuplicatesUnder(cx.duplicates || [], `themes.${name}`);
+    const r = checkTheme(theme);
+    cx.themes[name] = r;
+    const base = `themes.${name}`;
+    for (const e of r.errors) cx.err(37, e.path ? `${base}.${e.path}` : base, `theme "${name}": ${e.path ? `${e.path} ` : ''}${e.message}`);
+    for (const w of r.warnings) cx.warn(w.path ? `${base}.${w.path}` : base, `theme "${name}" loads changed: ${w.path ? `${w.path} ` : ''}${w.message}`);
+    void dups;
+  }
+}
+
+// -- §3.11 mapObjects, checked after bots -----------------------------------
+
+function scvCheckMapObjects(cx) {
+  const list = cx.data.mapObjects;
+  if (list === undefined) return;
+  if (!Array.isArray(list)) { cx.err(1, 'mapObjects', "'mapObjects' is a list of { label, sound }."); return; }
+  let unlabelled = -1;
+  const labels = new Map();
+  list.forEach((e, i) => {
+    const p = `mapObjects[${i}]`;
+    if (e === null || !scvIsObj(e)) { cx.err(12.5, p, `${p} is empty.`); return; }
+    scvKeys(cx, e, SCN_MAP_OBJECT_KEYS, p, 'a mapObjects entry');
+    if (e.sound === undefined || e.sound === null) cx.err(12.5, p, "needs 'sound', true or false.");
+    else scvTypedBool(cx, e.sound, `${p}.sound`);
+    if (e.label === undefined) {
+      if (unlabelled >= 0) cx.err(12.5, p, `has no 'label' and mapObjects[${unlabelled}] has none either: only one entry can set every damage box.`);
+      else unlabelled = i;
+    } else if (typeof e.label !== 'string' || !e.label.trim()) {
+      cx.err(12.5, `${p}.label`, 'the label is empty: leave it out to set every damage box.');
+    } else if (labels.has(e.label)) {
+      cx.err(12.5, `${p}.label`, `'${e.label}' is already in mapObjects[${labels.get(e.label)}]; a label can be in only one entry.`);
+    } else labels.set(e.label, i);
+  });
 }
 
 // -- shared helpers ---------------------------------------------------------
@@ -212,6 +328,17 @@ function* scvActions(data) {
 function scvCheckFile(cx) {
   const { data } = cx;
   scvKeys(cx, data, SCN_TOP_KEYS, '', 'a scenario file');
+  if (cx.manager < SCN_MANAGER_LATEST) {
+    for (const k of SCN_NEW_TOP_KEYS) if (data[k] !== undefined) cx.err(1, k, `Manager 1.7.${cx.manager} does not know '${k}' and refuses the file. Leave it out of a file that must load there.`);
+    if (scvIsObj(data.modes)) for (const [m, sec] of Object.entries(data.modes)) {
+      (Array.isArray(sec?.scopes) ? sec.scopes : []).forEach((sc, i) => {
+        if (scvIsObj(sc) && sc.theme !== undefined) cx.err(1, `modes.${m}.scopes[${i}].theme`, `Manager 1.7.${cx.manager} does not know a scope's 'theme' and refuses the file.`);
+      });
+    }
+    (Array.isArray(data.triggers) ? data.triggers : []).forEach((t, i) => {
+      for (const k of SCN_NEW_TRIGGER_KEYS) if (scvIsObj(t) && t[k] !== undefined) cx.err(1, `triggers[${i}].${k}`, `Manager 1.7.${cx.manager} does not know '${k}' and refuses the file.`);
+    });
+  } else scvCheckThemeNames(cx);
   for (const k of ['id', 'name', 'author', 'description']) {
     if (data[k] !== undefined && typeof data[k] !== 'string' && typeof data[k] !== 'number') {
       cx.err(1, k, `'${k}' is free text, not ${scvQ(data[k])}.`);
@@ -313,10 +440,14 @@ function scvHook(cx, hook, path, per, counters, actionName) {
   void actionName;
 }
 
+function scvEventCount(cx) {
+  return Object.values(SCN_EVENTS).filter((e) => !e.since || cx.manager >= e.since).length;
+}
 function scvEventName(cx, ev, path, step) {
-  if (ev === undefined) { cx.err(step, path.replace(/\.onEvent$/, ''), "needs 'onEvent', one of the 19 events."); return false; }
+  if (ev === undefined) { cx.err(step, path.replace(/\.onEvent$/, ''), `needs 'onEvent', one of the ${scvEventCount(cx)} events.`); return false; }
   if (typeof ev !== 'string') { cx.err(step, path, `${scvQ(ev)}: an event is a name, not a number.`); return false; }
-  if (!SCN_EVENTS[ev]) {
+  if (!SCN_EVENTS[ev] || (SCN_EVENTS[ev].since && cx.manager < SCN_EVENTS[ev].since)) {
+    if (SCN_EVENTS[ev]) { cx.err(step, path, `'${ev}' is not an event Manager 1.7.${cx.manager} knows; it came with 1.7.${SCN_EVENTS[ev].since}.`); return false; }
     const near = Object.keys(SCN_EVENTS).find((e) => e.toLowerCase() === ev.toLowerCase());
     cx.err(step, path, `'${ev}' is not an event${near ? ` (did you mean '${near}'? Events are case-sensitive)` : ''}.`);
     return false;
@@ -509,14 +640,34 @@ function scvTrigger(cx, t, p, counters) {
   const interval = scvTypedInt(cx, t.interval, `${p}.interval`);
   if (ev === 'MarkerRead' && (interval === undefined || interval < 1)) cx.err(25, p, "MarkerRead needs 'interval', at least 1 second (3 is a good start).");
   if (ev !== 'MarkerRead' && t.interval !== undefined) cx.err(25, `${p}.interval`, "'interval' only works on MarkerRead.");
+  if (t.during !== undefined && cx.manager >= SCN_MANAGER_LATEST) {
+    const d = t.during;
+    if (typeof d !== 'string' || !SCN_DURING.includes(d)) {
+      const lower = typeof d === 'string' ? d.toLowerCase() : null;
+      cx.err(25, `${p}.during`, lower && SCN_DURING.includes(lower)
+        ? `'during' is ${scvQ(d)}: write it ${scvQ(lower)}, in lower case.`
+        : `'during' is ${scvQ(d)}, which is not one of "match", "lobby" or "always".`);
+    } else if (evOk && SCN_EVENTS[ev].matchOnly && d !== 'match') {
+      cx.err(25, `${p}.during`, `'during' is "${d}", but ${ev} only happens during the match: write "match", or leave it out.`);
+    } else if (evOk && SCN_EVENTS[ev].noMatch && d === 'match') {
+      cx.err(25, `${p}.during`, `'during' is "match", but ${ev} arrives after the match, in the lobby: write "lobby" or "always", or leave it out.`);
+    }
+  }
+}
+
+/** When a trigger runs (§4): its during, or its event's default. */
+export function scenarioTriggerDuring(t) {
+  if (typeof t?.during === 'string' && SCN_DURING.includes(t.during)) return t.during;
+  return SCN_EVENTS[t?.onEvent]?.during || 'match';
 }
 
 function scvAction(cx, a, p, ev, counters) {
   if (!scvIsObj(a)) return; // 14 reported it
   if (a.action === undefined) { cx.err(21, p, "needs a name in 'action'."); return; }
   if (typeof a.action !== 'string') return;
-  const spec = SCN_ACTIONS[a.action];
+  const spec = SCN_ACTIONS[a.action] && !(SCN_ACTIONS[a.action].since > cx.manager) ? SCN_ACTIONS[a.action] : null;
   if (!spec) {
+    if (SCN_ACTIONS[a.action]) { cx.err(21, `${p}.action`, `'${a.action}' is not an action Manager 1.7.${cx.manager} knows; it came with 1.7.${SCN_ACTIONS[a.action].since}.`); return; }
     const near = Object.keys(SCN_ACTIONS).find((n) => n.toLowerCase() === a.action.toLowerCase());
     cx.err(21, `${p}.action`, `'${a.action}' is not an action${near ? ` (did you mean '${near}'? Actions are case-sensitive)` : ''}.`);
     return;
@@ -655,6 +806,10 @@ function scvActionOwn(cx, a, p, ev) {
     case 'addMatchTime':
       if (a.seconds === 0) err('adding 0 seconds does nothing; the Manager refuses it.', 'seconds');
       break;
+    case 'setMapObject':
+      if (a.health === undefined && a.sound === undefined) err('setMapObject needs at least one setting: health or sound.');
+      if (a.label !== undefined && typeof a.label === 'string' && !a.label.trim()) err('the label is empty: leave it out to set every map object.', 'label');
+      break;
     default: break;
   }
 }
@@ -717,6 +872,10 @@ function scvCondition(cx, c, p, ev, counters, { step = 24 } = {}) {
   const hasO = c.other !== undefined;
   if (hasV === hasO) cx.err(s26, p, hasV ? "give 'value' or 'other', not both." : "needs 'value', or 'other' to compare against another person.");
   if (c.condition === 'marker' && scvIsInt(c.value) && (c.value < 0 || c.value > 49)) cx.err(s26, `${p}.value`, 'marker ids run from 0 to 49.');
+  if (spec.options && typeof c.value === 'string' && !spec.options.includes(c.value)) {
+    cx.warn(`${p}.value`, `${scvQ(c.value)} never matches: today the only ${c.condition} is ${spec.options.map(scvQ).join(', ')}.`);
+  }
+  if (spec.since && cx.manager < spec.since) cx.err(step, `${p}.condition`, `'${c.condition}' is not a condition Manager 1.7.${cx.manager} knows.`);
   if (c.condition === 'marker' && c.compare !== undefined && c.compare !== '==') cx.err(s26, `${p}.compare`, 'a marker is matched exactly; compare must be ==.');
   if ((spec.type === 'word' || spec.type === 'bool') && SCV_ORDERING.includes(c.compare)) {
     cx.err(s26, `${p}.compare`, `'${c.condition}' is a ${spec.type === 'bool' ? 'yes/no' : 'word'}; compare with == or != only.`);
@@ -1168,7 +1327,9 @@ function scvPitfalls(cx, counters) {
     const conds = Array.isArray(t.conditions) ? t.conditions.filter(scvIsObj) : [];
     const acts = Array.isArray(t.actions) ? t.actions.filter(scvIsObj).map((a) => a.action) : [];
     const limited = scvIsInt(t.maxRuns) && t.maxRuns > 0;
-    if (t.onEvent === 'GameEnd') cx.warn(p, 'GameEnd triggers may not run in this build (§12). Use PlayStateChanged with previousPlayState LEVEL, or act before the match ends.');
+    if (t.onEvent === 'GameEnd' && acts.some((a) => ['endMatch', 'setMatchTime', 'addMatchTime', 'setMapObject', 'setRespawn', 'showMessage', 'showGameMessage', 'showCountdown', 'setBotParameters'].includes(a))) {
+      cx.warn(p, 'GameEnd arrives in the lobby, about 4 s after the match, and these actions only act in the match. Use PlayStateChanged with previousPlayState LEVEL, or act before the match ends.');
+    }
     if (t.onEvent === 'MatchTimeChanged' && !limited
       && conds.some((c) => (c.condition === 'timeElapsed' && ['>=', '>'].includes(c.compare)) || (c.condition === 'timeRemaining' && ['<=', '<'].includes(c.compare)))
       && !conds.some((c) => c.condition === 'counter')) {
@@ -1213,5 +1374,7 @@ export function scenarioSummary(data) {
     triggers: Array.isArray(data.triggers) ? data.triggers.length : 0,
     counters: scvIsObj(data.counters) ? Object.keys(data.counters).length : 0,
     tags: [...scenarioDeclaredTags(data)],
+    themes: scvIsObj(data.themes) ? Object.keys(data.themes) : [],
+    theme: typeof data.theme === 'string' ? data.theme : '',
   };
 }

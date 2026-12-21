@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // scenarioschema.js — what a Spatial Ops 1.7 scenario file may contain
 // ---------------------------------------------------------------------------
-// The scenario authoring guide for Manager 1.7 (updated 2026-11-26), as data:
+// The scenario authoring guide for Manager 1.7 (updated 2026-12-09), as data:
 // every key, word, range and table the validator in scenario.js checks and the
 // Scenario tab offers. Where the guide gives a section number it is noted, so a
 // later guide can be compared line for line. Change this file, not the forms.
@@ -173,28 +173,35 @@ export const SCN_WEAPON_NORMAL = {
 export const SCN_BOT_GROUPS = ['all', 'team1', 'team2'];
 export const SCN_BOT_PARAMS = ['damageMultiplier', 'healthMultiplier', 'accuracyMultiplier', 'fireRateMultiplier'];
 
-// §5 events: the people each supplies, and the properties only it carries.
+// §5 events: the people each supplies, the properties only it carries, and
+// `during` (§4): the default when a trigger leaves it out, and `matchOnly`
+// for the events that only happen in the match (they take only "match").
+// GameEnd arrives in the lobby and refuses "match".
 export const SCN_EVENTS = {
-  GameStart: { roles: [], props: [] },
-  GameEnd: { roles: [], props: [], warn: 'may not run in this build (§12); do not depend on it' },
-  PlayStateChanged: { roles: [], props: ['playState', 'previousPlayState'] },
-  MatchTimeChanged: { roles: [], props: ['timeRemaining', 'timeElapsed'] },
-  WaveChanged: { roles: [], props: ['wave'] },
-  WaveCompleted: { roles: [], props: ['wave'] },
-  PlayerSpawned: { roles: ['player'], props: [] },
-  PlayerRespawned: { roles: ['player'], props: [] },
-  PlayerDeath: { roles: ['victim'], props: [] },
-  NpcDeath: { roles: ['victim'], props: [] },
-  PlayerKill: { roles: ['attacker', 'victim'], props: [] },
-  PlayerAssist: { roles: ['attacker', 'victim'], props: [] },
-  TeamChanged: { roles: ['player'], props: [] },
-  WeaponGrabbed: { roles: ['player'], props: ['weapon'] },
-  FlagGrabbed: { roles: ['player'], props: [] },
-  ObjectiveTaken: { roles: ['player'], props: [] },
-  ObjectiveHeld: { roles: ['player'], props: [] },
-  CollectibleActivated: { roles: ['player'], props: [] },
-  MarkerRead: { roles: ['player'], props: ['marker'], interval: true },
+  GameStart: { roles: [], props: [], during: 'match', matchOnly: true },
+  GameEnd: { roles: [], props: [], during: 'always', noMatch: true },
+  PlayStateChanged: { roles: [], props: ['playState', 'previousPlayState'], during: 'always' },
+  MatchTimeChanged: { roles: [], props: ['timeRemaining', 'timeElapsed'], during: 'match' },
+  WaveChanged: { roles: [], props: ['wave'], during: 'match' },
+  WaveCompleted: { roles: [], props: ['wave'], during: 'match' },
+  PlayerSpawned: { roles: ['player'], props: [], during: 'always' },
+  PlayerRespawned: { roles: ['player'], props: [], during: 'match', matchOnly: true },
+  PlayerDeath: { roles: ['victim'], props: [], during: 'match' },
+  NpcDeath: { roles: ['victim'], props: [], during: 'match' },
+  PlayerKill: { roles: ['attacker', 'victim'], props: [], during: 'match' },
+  PlayerAssist: { roles: ['attacker', 'victim'], props: [], during: 'match' },
+  TeamChanged: { roles: ['player'], props: [], during: 'always' },
+  WeaponGrabbed: { roles: ['player'], props: ['weapon'], during: 'match' },
+  FlagGrabbed: { roles: ['player'], props: [], during: 'match' },
+  ObjectiveTaken: { roles: ['player'], props: [], during: 'match' },
+  ObjectiveHeld: { roles: ['player'], props: [], during: 'match' },
+  CollectibleActivated: { roles: ['player'], props: [], during: 'match' },
+  MarkerRead: { roles: ['player'], props: ['marker'], interval: true, during: 'match', matchOnly: true },
+  ObjectDestroyed: { roles: ['player'], props: ['objectType', 'label'], during: 'match', matchOnly: true, since: 22015 },
+  PenaltyStarted: { roles: ['player'], props: ['penalty', 'penaltyTime'], during: 'match', matchOnly: true, since: 22015 },
+  PenaltyEnded: { roles: ['player'], props: ['penalty', 'penaltyTime'], during: 'match', matchOnly: true, since: 22015 },
 };
+export const SCN_DURING = ['match', 'lobby', 'always'];
 export const SCN_EVENT_NAMES = Object.keys(SCN_EVENTS);
 export const SCN_PLAY_STATES = ['LOBBY', 'LEVEL', 'TRANSITION', 'EDIT'];
 
@@ -218,6 +225,10 @@ export const SCN_CONDITIONS = {
   timeElapsed: { kind: 'event', type: 'int', events: ['MatchTimeChanged'] },
   wave: { kind: 'event', type: 'int', events: ['WaveChanged', 'WaveCompleted'] },
   marker: { kind: 'event', type: 'int', events: ['MarkerRead'], min: 0, max: 49, equalOnly: true },
+  objectType: { kind: 'event', type: 'word', events: ['ObjectDestroyed'], options: ['crate'] },
+  label: { kind: 'event', type: 'word', events: ['ObjectDestroyed'] },
+  penalty: { kind: 'event', type: 'word', events: ['PenaltyStarted', 'PenaltyEnded'], options: ['insideObject'] },
+  penaltyTime: { kind: 'event', type: 'int', events: ['PenaltyStarted', 'PenaltyEnded'] },
 };
 export const SCN_COMPARES = ['==', '!=', '>=', '<=', '>', '<'];
 export const SCN_CONDITION_KEYS = ['condition', 'role', 'team', 'name', 'compare', 'value', 'other'];
@@ -249,6 +260,11 @@ export const SCN_ACTIONS = {
     fireRateMultiplier: { type: 'number', min: 0.1, max: 10 },
   } },
   resetLives: { who: 'none', params: {} },
+  setMapObject: { who: 'none', since: 22015, params: {
+    label: { type: 'text' },
+    health: { type: 'int', min: 1, max: 10000 },
+    sound: { type: 'bool' },
+  } },
   setMapVisible: { who: 'charsOpt', params: { visible: { type: 'bool', req: true } } },
   setSpectating: { who: 'chars', params: { spectating: { type: 'bool', req: true } } },
   setXRay: { who: 'xray', params: {
@@ -300,8 +316,25 @@ export const SCN_TEAM_RULES = ['alive'];
 export const SCN_COUNTER_PER = ['match', 'team'];
 export const SCN_COUNTER_KEYS = ['add', 'reset', 'resetAfterSeconds', 'max', 'per'];
 export const SCN_HOOK_KEYS = ['onEvent', 'role', 'conditions'];
-export const SCN_TRIGGER_KEYS = ['onEvent', 'conditions', 'actions', 'maxRuns', 'delay', 'interval'];
-export const SCN_TOP_KEYS = ['version', 'id', 'name', 'author', 'description', 'title', 'modes', 'weapons', 'bots', 'counters', 'triggers'];
+export const SCN_TRIGGER_KEYS = ['onEvent', 'conditions', 'actions', 'maxRuns', 'delay', 'interval', 'during'];
+export const SCN_TOP_KEYS = ['version', 'id', 'name', 'author', 'description', 'title', 'modes', 'weapons', 'bots',
+  'mapObjects', 'counters', 'triggers', 'themes', 'theme', 'skinThemes'];
+// §3.11 the damage boxes' sound.
+export const SCN_MAP_OBJECT_KEYS = ['label', 'sound'];
+export const SCN_SKIN_THEME_KEYS = ['skin', 'theme'];
+
+// The two Manager builds a file can be written for. The earlier one (1.7.21842,
+// the 2026-11-26 guide) refuses every key the later one added, so a file that
+// must load there leaves them out.
+export const SCN_MANAGERS = {
+  22015: { label: 'Manager 1.7.22015 (guide of 2026-12-09)', guide: '2026-12-09' },
+  21842: { label: 'Manager 1.7.21842 (guide of 2026-11-26)', guide: '2026-11-26' },
+};
+export const SCN_MANAGER_LATEST = 22015;
+// What 21842 refuses, by where it sits.
+export const SCN_NEW_TOP_KEYS = ['mapObjects', 'themes', 'theme', 'skinThemes'];
+export const SCN_NEW_SCOPE_KEYS = ['theme'];
+export const SCN_NEW_TRIGGER_KEYS = ['during'];
 
 /** A role word: attacker, victim, player, or playerN with N ≥ 1 (§4). */
 export function scnIsRole(w) {

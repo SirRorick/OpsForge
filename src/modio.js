@@ -486,6 +486,9 @@ export async function modioUploadImage({ file, name }) {
 // update it, which is mod.io's own rule.
 
 export const SCENARIO_TAG = 'Scenario';
+/** The game's mod.io tag for themes. The Manager does not read it; a scenario
+ * carrying themes is tagged with it as well so people can find it. */
+export const THEMES_TAG = 'VFX Themes';
 export const SKIN_TAG = 'PlayerSkin';
 export const MODIO_NAME_MAX = 50;
 export const MODIO_SUMMARY_MIN = 10;
@@ -589,14 +592,20 @@ async function modioPublishFiles({ modId, name, summary, logo, logoName, tags, m
  * `fileName` its name inside the zip, `ruleSets` its section keys. With
  * `modId` the entry is updated and keeps `contentId`.
  */
-export async function modioPublishScenario({ text, fileName, name, summary, logo, ruleSets, modId, contentId }) {
+export async function modioPublishScenario({ text, fileName, name, summary, logo, ruleSets, modId, contentId, themes = false }) {
   const bytes = new TextEncoder().encode(text);
   const id = contentId && /^[0-9a-f]{32}$/.test(contentId) ? contentId : newContentId();
   const metadataBlob = await scenarioMetadataBlob({ bytes, contentId: id, ruleSets });
-  const mod = await modioPublishFiles({
+  const tags = themes ? [SCENARIO_TAG, THEMES_TAG] : [SCENARIO_TAG];
+  let mod = await modioPublishFiles({
     modId, name, summary, logo, logoName: logo?.type === 'image/png' ? 'logo.png' : 'logo.jpg',
-    tags: [SCENARIO_TAG], metadataBlob, files: [{ name: fileName, data: bytes }],
+    tags, metadataBlob, files: [{ name: fileName, data: bytes }],
   });
+  // An update keeps the entry's tags; one that gained themes gains the tag
+  // too. A failure here leaves the scenario published, only harder to find.
+  if (modId && themes && !modioHasTag(mod, THEMES_TAG)) {
+    try { await modioAddTags(modId, [THEMES_TAG]); mod = await modioFetchMod(modId); } catch { /* the upload stands */ }
+  }
   return { mod, contentId: id };
 }
 

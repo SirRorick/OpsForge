@@ -235,7 +235,8 @@ export const TRAILING_OBJECT_KEYS = ['label'];
 
 export const OBJECT_PROP_KEYS = {
   WeaponSpawnPoint: ['specificWeapon'],
-  DamageBox: ['style'],
+  // `sound` is 1.7.22015's: whether a shown box plays its warning sound.
+  DamageBox: ['style', 'sound'],
   EnemySpawnPoint: ['enemyTypes', 'behaviour'],
   // The one subtype whose extras are not all strings: `content` is the text on
   // the sign, `showInGame` a real JSON boolean. Both are written before "type",

@@ -2642,6 +2642,20 @@ export class Viewport extends EventTarget {
     return this._weaponCache.get(model);
   }
 
+  /**
+   * A weapon's or a piece of gear's parts, unmerged and named, for the theme
+   * preview's turntable: each keeps its own material and its node path, so a
+   * theme's surface can be put on the frame, the magazine or the sights alone.
+   * Prefabs with no Visuals branch (the minigun) fall back to every part that
+   * is not furniture.
+   */
+  async weaponParts(model) {
+    const url = modelUrl({ model });
+    let parts = await this._prefabParts(url, Viewport._weaponPart);
+    if (!parts.length) parts = await this._prefabParts(url);
+    return parts;
+  }
+
   _dropWeapon(mesh) {
     const entry = this._weapons.get(mesh);
     if (!entry) return;
@@ -5577,9 +5591,13 @@ export class Viewport extends EventTarget {
     on(this.canvas, 'mousemove', (e) => this._previewLook(e.movementX || 0, e.movementY || 0));
     // Clicking back into the view re-takes a lock the browser dropped, which it
     // does on its own after Escape and on tabbing away.
-    on(this.canvas, 'mousedown', () => {
-      if (document.pointerLockElement !== this.canvas) this.canvas.requestPointerLock?.();
+    on(this.canvas, 'mousedown', (e) => {
+      // A browser that refuses the lock (a sandboxed frame, some headless
+      // ones) still gets its clicks: they shoot instead of asking again.
+      if (document.pointerLockElement !== this.canvas && !this._lockRefused) this._requestLock();
+      else this.previewHook?.mouse?.(e, true);
     });
+    on(window, 'mouseup', (e) => this.previewHook?.mouse?.(e, false));
     // Escape releases the lock before any key handler sees it, so the release
     // is what ends the preview. Only once it has actually been held, or the
     // lock being refused outright would close the preview on the spot.
@@ -5589,7 +5607,8 @@ export class Viewport extends EventTarget {
     });
 
     this.canvas.style.cursor = 'none';
-    this.canvas.requestPointerLock?.();
+    this._lockRefused = false;
+    this._requestLock();
     this._lastFrame = 0;
     this._stepPreview(0);
     this.emit('preview', { on: true });
@@ -5600,6 +5619,7 @@ export class Viewport extends EventTarget {
     if (!p) return;
     this.preview = null;
     for (const off of p.listeners) off();
+    this.previewHook?.exit?.();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock?.();
 
     this.camera.position.copy(p.restore.position);
@@ -5629,11 +5649,21 @@ export class Viewport extends EventTarget {
     this.emit('preview', { on: false });
   }
 
+  /** Ask for the pointer; a refusal is remembered rather than thrown. */
+  _requestLock() {
+    try {
+      const p = this.canvas.requestPointerLock?.();
+      p?.catch?.(() => { this._lockRefused = true; });
+    } catch { this._lockRefused = true; }
+  }
+
   /** The keys the walkaround answers to. Everything else is left alone. */
   _previewKey(e, down) {
     const p = this.preview;
     if (!p) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // The play test takes the keys it uses (reload, weapon slots, throw) first.
+    if (key !== 'Escape' && this.previewHook?.key?.(e, down, key)) return;
     if (key === 'Escape') {
       if (down) this.exitPreview();
       return;
@@ -6123,6 +6153,8 @@ export class Viewport extends EventTarget {
 
     if (this.preview) {
       this._stepPreview(dt);
+      // The play test rides on the walkaround: guns, bots and the referee step here.
+      this.previewHook?.step?.(dt);
     } else {
       this.orbit.update();
       this.gizmo.update();

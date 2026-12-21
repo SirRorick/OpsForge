@@ -24,9 +24,11 @@ import {
   SCN_MODES, SCN_MODE_IDS, SCN_TEAM_MODES, scnRulesFor, SCN_STATS, SCN_HOLSTER_SLOTS, SCN_EVENTS, SCN_EVENT_NAMES,
   SCN_CONDITIONS, SCN_COMPARES, SCN_ACTIONS, SCN_ACTION_NAMES, SCN_WEAPON_SETTINGS, SCN_WEAPON_NORMAL, SCN_BOT_GROUPS,
   SCN_BOT_PARAMS, SCN_COUNTER_PER, SCN_PLAY_STATES, SCN_ARENA_BOTS, SCN_STANDINGS, SCN_HOLSTER_WEAPONS,
+  SCN_DURING, SCN_MANAGERS, SCN_MANAGER_LATEST,
 } from './scenarioschema.js';
 import { validateScenario, scenarioDeclaredTags, scenarioSummary } from './scenariocheck.js';
 import { checkScenario } from './scenario.js';
+import { sceDescribeTrigger } from './scenarioengine.js';
 import {
   modioToken, modioCachedUsername, modioSearchTagged, modioMyTagged, modioFetchModFiles, modioBlobOf,
   modioPublishScenario, modioListingProblem, modioUrlOrNull, SCENARIO_TAG, MODIO_NAME_MAX, MODIO_SUMMARY_MAX,
@@ -34,6 +36,7 @@ import {
 
 const SCU_STORE = 'opsforge.scenarios';
 const SCU_CURRENT = 'opsforge.scenario.current';
+const SCU_MANAGER = 'opsforge.scenario.manager';
 const SCU_MAX_KEPT = 40;
 const SCU_MODE_NAME = Object.fromEntries(SCN_MODES.map((m) => [m.id, m.name]));
 const SCU_SLOTS = Array.from({ length: 10 }, (_, i) => `player${i + 1}`);
@@ -236,8 +239,11 @@ export function createScenarioWorkspace(deps) {
   const { $, openDialog, toast } = deps;
   const st = {
     key: null, text: '', doc: null, result: null, modId: 0, contentId: '', fileName: '',
-    section: 'general', mode: null, editorOpen: false,
+    section: 'general', mode: null, editorOpen: false, studio: false,
+    manager: (() => { try { const v = Number(scuStore()?.getItem(SCU_MANAGER)); return SCN_MANAGERS[v] ? v : SCN_MANAGER_LATEST; } catch { return SCN_MANAGER_LATEST; } })(),
   };
+  // Sections the studio adds (the guide, damage boxes, themes, look, play test).
+  const extras = [];
 
   // -- state ------------------------------------------------------------------
 
@@ -253,7 +259,7 @@ export function createScenarioWorkspace(deps) {
   /** Make `text` the scenario. `from` is 'json' when the JSON box typed it, so that box is not rewritten under the cursor. */
   function setText(text, { from = '', keep = true } = {}) {
     st.text = text;
-    st.result = validateScenario(text);
+    st.result = validateScenario(text, { manager: st.manager });
     if (st.result.data) st.doc = st.result.data;
     if (keep) remember();
     renderPane();
@@ -262,6 +268,7 @@ export function createScenarioWorkspace(deps) {
       if (from !== 'json' && from !== 'form') renderEditor();
       if (from === 'form') syncJsonBox();
     }
+    deps.onScenarioChange?.(api());
   }
 
   /** The forms changed `st.doc`: write it out. */
@@ -285,8 +292,9 @@ export function createScenarioWorkspace(deps) {
     st.doc = null;
     st.result = null;
     try { scuStore()?.removeItem(SCU_CURRENT); } catch { /* fine */ }
-    closeEditor();
+    if (st.studio) renderEditor(); else closeEditor();
     renderPane();
+    deps.onScenarioChange?.(api());
   }
 
   const labelsOnMap = () => {
@@ -329,7 +337,7 @@ export function createScenarioWorkspace(deps) {
         ].filter(Boolean).join(' · ')));
       host.append(head);
       host.append(scuEl('div', { className: 'scn-actions' },
-        scuEl('button', { className: 'btn', type: 'button', onclick: openEditor, title: 'Open the editor over the viewport' }, 'Edit'),
+        scuEl('button', { className: 'btn', type: 'button', onclick: openEditor, title: 'Open it in the scenario & theme studio: every part of it, its themes, and a play test on this map' }, 'Edit in the studio'),
         scuEl('button', { className: 'btn ghost', type: 'button', onclick: saveFile, title: 'Download the scenario as a .json file for the Manager\'s Library → Scenarios → Add scenario' }, 'Save file'),
         scuEl('button', { className: 'btn ghost', type: 'button', onclick: openPublishDialog, title: 'Publish to mod.io, where the Manager\'s Online Library finds it' }, st.modId ? 'Update on mod.io' : 'Publish…'),
         scuEl('button', { className: 'btn ghost', type: 'button', onclick: closeScenario, title: 'Close it here. It stays in the list below.' }, 'Close')));
@@ -366,7 +374,7 @@ export function createScenarioWorkspace(deps) {
   function keptCheck(text) {
     if (!checked.has(text)) {
       if (checked.size > 200) checked.clear();
-      checked.set(text, validateScenario(text));
+      checked.set(text, validateScenario(text, { manager: st.manager }));
     }
     return checked.get(text);
   }
@@ -449,6 +457,10 @@ export function createScenarioWorkspace(deps) {
         openText(scuPretty(t.data));
         openEditor();
       } }, scuEl('b', {}, t.name), scuEl('span', {}, t.note)));
+    }
+    if (deps.startGuided) {
+      body.prepend(scuEl('button', { type: 'button', className: 'scn-template accent', onclick: () => { deps.closeDialog(); deps.startGuided(); } },
+        scuEl('b', {}, 'Guided, step by step'), scuEl('span', {}, 'A few questions, then a finished scenario to adjust, in the studio.')));
     }
     openDialog({ title: 'New scenario', body, wide: true, actions: [{ label: 'Cancel', ghost: true, run: () => {} }] });
   }
@@ -573,6 +585,7 @@ export function createScenarioWorkspace(deps) {
               text: st.text, fileName: st.fileName || scuFileName(st.doc), name: v.name.trim(), summary: v.summary.trim(),
               logo: logo || (owned ? null : await scenarioCardImage(st.doc)), ruleSets,
               modId: owned?.id || 0, contentId: owned ? modioBlobOf(owned)?.contentId || st.contentId : '',
+              themes: scuIsObj(st.doc?.themes) && Object.keys(st.doc.themes).length > 0,
             });
             st.modId = mod.id;
             st.contentId = contentId;
@@ -605,9 +618,20 @@ export function createScenarioWorkspace(deps) {
     ['general', 'General'], ['modes', 'Modes & rules'], ['scopes', 'Teams, players & tags'], ['weapons', 'Weapons'],
     ['bots', 'Bots'], ['counters', 'Counters'], ['triggers', 'Triggers'], ['json', 'JSON'],
   ];
+  /** The sections in order, the studio's own slotted in after the one each names. */
+  function allSections() {
+    const out = SECTIONS.map(([k, l]) => ({ key: k, label: l }));
+    for (const x of extras) {
+      if (x.studioOnly && !st.studio) continue;
+      const at = x.after === null ? -1 : out.findIndex((o) => o.key === x.after);
+      out.splice(at + 1, 0, x);
+    }
+    return out;
+  }
 
   function openEditor() {
-    if (!st.key) return;
+    if (!st.key && !st.studio) return;
+    if (!st.studio) { deps.enterStudio?.(); if (deps.enterStudio) return; }
     st.editorOpen = true;
     $('scn-editor').hidden = false;
     renderEditor();
@@ -616,6 +640,17 @@ export function createScenarioWorkspace(deps) {
     st.editorOpen = false;
     const ed = $('scn-editor');
     if (ed) ed.hidden = true;
+  }
+  /** The studio takes the editor as its left column; leaving puts it back over the viewport, closed. */
+  function setStudio(on) {
+    st.studio = !!on;
+    if (on) { st.editorOpen = true; $('scn-editor').hidden = false; renderEditor(); } else closeEditor();
+  }
+  function setManager(v) {
+    st.manager = SCN_MANAGERS[v] ? Number(v) : SCN_MANAGER_LATEST;
+    try { scuStore()?.setItem(SCU_MANAGER, String(st.manager)); } catch { /* fine */ }
+    checked.clear();
+    if (st.key) setText(st.text, { keep: false }); else renderPane();
   }
 
   function renderChecks() {
@@ -630,16 +665,28 @@ export function createScenarioWorkspace(deps) {
   function renderEditor() {
     const ed = $('scn-editor');
     if (!ed || !st.editorOpen) return;
-    const keepScroll = $('scn-ed-body')?.scrollTop || 0;
+    const keepScroll = st.lastSection === st.section ? ($('scn-ed-body')?.scrollTop || 0) : 0;
+    st.lastSection = st.section;
     ed.replaceChildren();
+    if (!st.key) { renderStart(ed); return; }
+    const list = allSections();
+    if (!list.some((x) => x.key === st.section)) st.section = list[0].key;
     const nav = scuEl('nav', { className: 'scn-ed-nav' });
-    for (const [k, label] of SECTIONS) {
-      nav.append(scuEl('button', { type: 'button', className: k === st.section ? 'on' : '', onclick: () => { st.section = k; renderEditor(); } }, label));
+    for (const x of list) {
+      nav.append(scuEl('button', { type: 'button', className: (x.key === st.section ? 'on' : '') + (x.accent ? ' accent' : ''), title: x.title || '', onclick: () => { st.section = x.key; renderEditor(); deps.onSection?.(x.key); } }, x.label));
     }
+    const managerSel = scuSelect(Object.entries(SCN_MANAGERS).map(([v, m]) => [v, m.label]), String(st.manager), setManager,
+      { title: 'Which Manager the file must load in. The earlier build refuses the themes, damage-box sounds, "during" and the new events and actions.' });
+    managerSel.className = 'scn-manager';
     const bar = scuEl('div', { className: 'scn-ed-bar' },
       scuEl('b', {}, st.doc?.name || st.doc?.id || 'Scenario'),
       scuEl('span', { id: 'scn-ed-checks', className: 'scn-ed-checks' }),
-      scuEl('button', { type: 'button', className: 'btn ghost', onclick: closeEditor, title: 'Back to the map. The scenario stays open in the Scenario tab.' }, 'Done'));
+      managerSel,
+      st.studio ? scuEl('span', { className: 'scn-ed-files' },
+        scuEl('button', { type: 'button', className: 'btn ghost', onclick: saveFile, title: 'Download the .json for the Manager\'s Library → Scenarios → Add scenario' }, 'Save file'),
+        scuEl('button', { type: 'button', className: 'btn ghost', onclick: openPublishDialog, title: 'Publish to mod.io, or update the entry it came from' }, st.modId ? 'Update on mod.io' : 'Publish…'),
+        scuEl('button', { type: 'button', className: 'btn ghost', onclick: closeScenario, title: 'Close it. It stays kept in this browser.' }, 'Close'))
+        : scuEl('button', { type: 'button', className: 'btn ghost', onclick: closeEditor, title: 'Back to the map. The scenario stays open in the Scenario tab.' }, 'Done'));
     const body = scuEl('div', { className: 'scn-ed-body scroll', id: 'scn-ed-body' });
     ed.append(bar, scuEl('div', { className: 'scn-ed-main' }, nav, body));
     renderChecks();
@@ -647,11 +694,51 @@ export function createScenarioWorkspace(deps) {
       body.append(scuEl('p', { className: 'hint' }, 'The text does not read as a scenario, so only the JSON view can edit it.'));
       st.section = 'json';
     }
-    ({
-      general: secGeneral, modes: secModes, scopes: secScopes, weapons: secWeapons, bots: secBots,
-      counters: secCounters, triggers: secTriggers, json: secJson,
-    }[st.section] || secJson)(body);
+    const extra = extras.find((x) => x.key === st.section);
+    if (extra) {
+      try { extra.render(body, api()); } catch (err) { body.append(scuEl('p', { className: 'hint bad' }, `This section could not be drawn: ${err.message}`)); console.error(err); }
+    } else {
+      ({
+        general: secGeneral, modes: secModes, scopes: secScopes, weapons: secWeapons, bots: secBots,
+        counters: secCounters, triggers: secTriggers, json: secJson,
+      }[st.section] || secJson)(body);
+    }
     body.scrollTop = keepScroll;
+  }
+
+  /** The studio with nothing open: start one, open one, or pick a kept one. */
+  function renderStart(ed) {
+    const body = scuEl('div', { className: 'scn-ed-body scroll scn-start', id: 'scn-ed-body' });
+    ed.append(scuEl('div', { className: 'scn-ed-bar' }, scuEl('b', {}, 'Scenario & theme studio')), body);
+    body.append(scuEl('p', { className: 'hint' },
+      'A scenario changes how a match plays on the Spatial Ops Manager: rules and their locks, health, loadouts, scoring, rounds, waves, '
+      + '"when this happens, do that" triggers, and now themes, which restyle the effects and the guns. Write one here, see it on the right, '
+      + 'play it on this map, then save it for the Manager or publish it to mod.io.'));
+    const big = scuEl('div', { className: 'scn-templates' });
+    if (deps.startGuided) big.append(scuEl('button', { type: 'button', className: 'scn-template accent', onclick: () => deps.startGuided() },
+      scuEl('b', {}, 'Guided, step by step'), scuEl('span', {}, 'Answer a few questions (the goal, the modes, teams, the look, what should happen) and get a finished scenario to adjust.')));
+    for (const t of SCENARIO_TEMPLATES) {
+      big.append(scuEl('button', { type: 'button', className: 'scn-template', onclick: () => { openText(scuPretty(t.data)); } }, scuEl('b', {}, t.name), scuEl('span', {}, t.note)));
+    }
+    body.append(scuEl('h4', {}, 'Start a scenario'), big,
+      scuEl('div', { className: 'scn-actions' },
+        scuEl('button', { className: 'btn ghost', type: 'button', onclick: () => $('scenariopick').click() }, 'Open a file…'),
+        scuEl('button', { className: 'btn ghost', type: 'button', onclick: () => openOnlineDialog() }, 'From mod.io (yours to update, or anyone\'s to copy)…')));
+    const kept = scuReadKept();
+    if (kept.length) {
+      body.append(scuEl('h4', {}, 'Kept in this browser'));
+      const list = scuEl('div', { className: 'scn-kept' });
+      for (const e of kept) {
+        const r = keptCheck(e.text);
+        const sm = scenarioSummary(r.data) || {};
+        list.append(scuEl('div', { className: 'scn-kept-row' },
+          scuEl('button', { type: 'button', className: 'scn-kept-open', onclick: () => openText(e.text, e) },
+            scuEl('span', {}, sm.name || sm.title || sm.id || 'Untitled'),
+            scuEl('small', { className: r.ok ? 'ok' : 'bad' }, r.ok ? '✓' : '✗'),
+            scuEl('small', {}, [(sm.modes || []).map((m) => SCN_MODES.find((x) => x.id === m)?.short).join(' '), sm.themes?.length ? `${sm.themes.length} theme${sm.themes.length === 1 ? '' : 's'}` : '', e.modId ? 'on mod.io' : ''].filter(Boolean).join(' · ')))));
+      }
+      body.append(list);
+    }
   }
 
   // Shared form pieces.
@@ -1143,10 +1230,20 @@ export function createScenarioWorkspace(deps) {
           scuEl('button', { type: 'button', title: 'Move down', onclick: () => { if (i < triggers.length - 1) { [triggers[i + 1], triggers[i]] = [triggers[i], triggers[i + 1]]; commit({ rerender: true }); } } }, '↓'),
           scuEl('button', { type: 'button', title: 'Duplicate', onclick: () => { triggers.splice(i + 1, 0, JSON.parse(JSON.stringify(t))); commit({ rerender: true }); } }, '⧉')),
         removeBtn(() => { triggers.splice(i, 1); tidy(); commit({ rerender: true }); })));
+      card.append(scuEl('p', { className: 'scn-says' }, sceDescribeTrigger(t)));
       if (SCN_EVENTS[ev]?.warn) card.append(scuEl('p', { className: 'hint bad' }, `${ev} ${SCN_EVENTS[ev].warn}`));
       const opts = scuEl('div', { className: 'scn-params' },
         scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'maxRuns'), numBox(t, 'maxRuns', { min: 0, placeholder: '0 = any' })),
         scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'delay (s)'), numBox(t, 'delay', { min: 0, placeholder: '0' })));
+      if (st.manager >= SCN_MANAGER_LATEST && SCN_EVENTS[ev]) {
+        const e = SCN_EVENTS[ev];
+        const can = SCN_DURING.filter((d) => !(e.matchOnly && d !== 'match') && !(e.noMatch && d === 'match'));
+        const dur = scuSelect(can.map((d) => [d, d === 'match' ? 'in the match' : d === 'lobby' ? 'in the lobby' : 'any time']), t.during,
+          (v) => { scuPut(t, 'during', v || undefined); commit({ rerender: true }); },
+          { blank: `(${e.during === 'match' ? 'in the match' : e.during === 'lobby' ? 'in the lobby' : 'any time'}: the event's own)`,
+            title: 'When the trigger may run. Left out, the event\'s own default. Counters, run counts and delayed triggers start clean when the match starts.' });
+        opts.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'during'), dur));
+      }
       if (ev === 'MarkerRead') opts.append(scuEl('label', { className: 'scn-f inline req' }, scuEl('span', {}, 'interval (s)'), numBox(t, 'interval', { min: 1 })));
       card.append(opts);
       const conds = Array.isArray(t.conditions) ? t.conditions : [];
@@ -1231,7 +1328,7 @@ export function createScenarioWorkspace(deps) {
     try { await openFile(f); } catch (err) { toast(`${f?.name || 'That file'}: ${err.message}`, true); }
   };
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && st.editorOpen && !$('veil')?.classList.contains('show')) { closeEditor(); e.stopPropagation(); }
+    if (e.key === 'Escape' && st.editorOpen && !st.studio && !$('veil')?.classList.contains('show')) { closeEditor(); e.stopPropagation(); }
   }, true);
 
   // Reopen what was open last time.
@@ -1242,10 +1339,28 @@ export function createScenarioWorkspace(deps) {
   } catch { /* nothing to restore */ }
   renderPane();
 
+  /** What a studio section is handed. */
+  function api() {
+    return {
+      get doc() { return st.doc; }, get text() { return st.text; }, get result() { return st.result; },
+      get key() { return st.key; }, get manager() { return st.manager; }, get section() { return st.section; },
+      commit, setText, rerender: renderEditor, openText, labelsOnMap, mapObjects: deps.mapObjects,
+      go(section) { st.section = section; renderEditor(); deps.onSection?.(section); },
+      form: { field, textBox, numBox, boolSel, tick, jsonBox, removeBtn, addBtn, datalist, select: scuSelect, el: scuEl },
+    };
+  }
+
   return {
     /** The map changed: the fit is re-checked. */
-    refresh() { const fit = $('scn-fit'); if (fit) fit.replaceChildren(renderFit()); },
+    refresh() { const fit = $('scn-fit'); if (fit) fit.replaceChildren(renderFit()); if (st.studio && extras.some((x) => x.key === st.section && x.live)) renderEditor(); },
     get editorOpen() { return st.editorOpen; },
+    get api() { return api(); },
+    /** Add studio sections: [{ key, label, render(body, api), after, studioOnly, live }]. */
+    addSections(list) { extras.push(...list); if (st.editorOpen) renderEditor(); },
+    setStudio, openEditor, saveFile, openPublishDialog,
+    go(section) { st.section = section; if (st.editorOpen) renderEditor(); },
+    /** A finished scenario from the guide: open it in the studio. */
+    openGenerated(text, section = 'general') { openText(text); st.section = section; renderEditor(); },
     /** What a project carries: every scenario kept in this browser. */
     projectScenarios() {
       return scuReadKept().map((e) => ({ fileName: e.fileName || scuFileName(validateScenario(e.text).data), text: e.text, modId: e.modId || 0, contentId: e.contentId || '' }));
