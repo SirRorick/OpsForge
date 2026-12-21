@@ -2970,6 +2970,14 @@ export class Viewport extends EventTarget {
       geometry.applyMatrix4(n.matrixWorld);
       found.push({ geometry, material: n.material, path: joined });
     });
+    // A gun's prefab marks where its bullets leave (the minigun's, where its
+    // muzzle is). Every gun points along its own +Z, so this is also which end
+    // is the front: the theme bench and the play test hold the gun by it.
+    gltf.scene.traverse((n) => {
+      if (!found.muzzle && /^(BulletSpawnPoint|MuzzleSpawnPoint)\b/.test(n.name || '')) {
+        found.muzzle = new THREE.Vector3().setFromMatrixPosition(n.matrixWorld);
+      }
+    });
     return found;
   }
 

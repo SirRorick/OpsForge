@@ -25,7 +25,7 @@ import { ENEMY_MODELS, BOUNDARY_PACK, parseWeapons, WEAPONS, WEAPON_ANY } from '
 import { Vfx } from './vfx.js';
 import { checkTheme } from './themecheck.js';
 import { TH_KILL_STOCK, TH_EFFECTS, TH_TEAM_PREVIEW } from './themeschema.js';
-import { tsDressParts, tsDrawKillConfirm } from './themestage.js';
+import { tsDressParts, tsDrawKillConfirm, tsFacingForward } from './themestage.js';
 
 // Stand-ins: the game's own bot numbers are not published.
 const PT_BOTS = {
@@ -446,10 +446,10 @@ export function createPlayTest(deps) {
     try { parts = await vp.weaponParts(model); } catch { parts = []; }
     if (token !== viewToken || !S) return;
     const g = tsDressParts(parts, item, checkedFor(S.me), { patternCache: S.patternCache });
-    // Lay the gun along the view: its longest horizontal axis forward.
+    // Point the gun the way you look: its prefab's muzzle forward.
     const box = g.userData.box || new THREE.Box3().setFromObject(g);
     const size = box.getSize(new THREE.Vector3());
-    if (size.x > size.z) g.rotation.y = Math.PI / 2;
+    g.rotation.y = tsFacingForward(g);
     const want = item === 'shield' ? 0.55 : item === 'minigun' ? 0.75 : 0.42;
     const len = Math.max(size.x, size.z, 0.05);
     g.scale.setScalar(Math.min(1, want / len));
@@ -457,7 +457,11 @@ export function createPlayTest(deps) {
     hold.add(g);
     hold.position.set(item === 'shield' ? -0.12 : 0.17, item === 'shield' ? -0.25 : -0.2, item === 'shield' ? -0.5 : -0.42);
     view.add(hold);
-    S.muzzleLocal = new THREE.Vector3(hold.position.x, hold.position.y + 0.04, hold.position.z - Math.min(len, want) / 2 - 0.02);
+    g.updateMatrix();
+    hold.updateMatrix();
+    S.muzzleLocal = g.userData.muzzle
+      ? g.userData.muzzle.clone().applyMatrix4(g.matrix).applyMatrix4(hold.matrix)
+      : new THREE.Vector3(hold.position.x, hold.position.y + 0.04, hold.position.z - Math.min(len, want) / 2 - 0.02);
   }
   function stepView(dt) {
     const cam = vp.camera;

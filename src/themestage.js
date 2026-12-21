@@ -4,7 +4,8 @@
 // The studio's preview column, in two views over one canvas of its own:
 //
 //   Effects       the eight effects played where the game plays them: a death
-//                 and a body hit on a 1.8 m mannequin, impacts on a wall whose
+//                 and a body hit on the game's own handgun bot (shots cast at
+//                 its model, so a headshot lands on its head), impacts on a wall whose
 //                 material follows the variant, tracers and muzzle flashes from
 //                 a gun eight metres off at a fire rate you set, an explosion
 //                 of the radius you set, and a rocket flying at 8 m/s with its
@@ -54,6 +55,12 @@ const TS_PART_RULES = {
 const TS_GRIP_IN_FRAME = new Set(['handgun', 'smg', 'sniper', 'rpg', 'minigun']);
 const TS_VARIANT_WALL = { concrete: 0x8a8781, metal: 0x6f7880, wood: 0x8a6440, glass: 0x9fc9d8, plastic: 0x3a6fa0 };
 const TS_FIRE_RATE = { handgun: 3, smg: 12, shotgun: 2, sniper: 1, minigun: 15, rpg: 1 };
+// Where the camera starts for each effect: small, quick ones close up.
+const TS_DEFAULT_VIEW = { muzzle_flash: 'close', body_hit: 'close', bullet_impact: '1', bullet_tracer: 'side', player_death: '5', explosion: '15', rocket_trail: 'side', rocket_ignition: 'side' };
+// The handgun bot stands with its pistol raised 54° off its own forward axis
+// (+Z): measured off the model, the gun and the head both lie that way from
+// the hips. Turned by that much, it looks and aims down the range at the shooter.
+const TS_NPC_YAW = 54 * Math.PI / 180;
 
 const tsEl = (tag, props = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -260,6 +267,11 @@ export function tsSurfaceMaterial(orig, part, partName, surface, item, ctx) {
   const own = colourOf(part, partName);
   const grip = ctx.grip ? colourOf(ctx.grip, 'grip') : null;
   const split = !!ctx.grip;
+  // The theme guide: a stock part is the game's look untouched; the outline
+  // glow runs along finished (metal or lacquer) parts; the grade is multiplied
+  // over the whole gun, last.
+  const stock = part?.finish === 'stock' && (!split || ctx.grip?.finish === 'stock');
+  const grade = surface.tint && !gear && !stock ? new THREE.Color(1, 1, 1).lerp(new THREE.Color(surface.tint), surface.tint_amount ?? 0.5) : null;
   let m;
   if (own) {
     m = own.fin === 'metal'
@@ -269,10 +281,11 @@ export function tsSurfaceMaterial(orig, part, partName, surface, item, ctx) {
     if (ctx.envMap) m.envMap = ctx.envMap;
   } else {
     m = src?.clone ? src.clone() : new THREE.MeshStandardMaterial({ color: 0x888888 });
-    if (surface.tint && !gear && m.color) m.color.lerp(new THREE.Color(surface.tint), (surface.tint_amount ?? 0.5) * 0.7);
   }
+  if (grade && m.color) m.color.multiply(grade);
+  if (stock) return m;
   const tex = part?.pattern && part.pattern !== 'none' ? ctx.patternTexture(part.pattern) : null;
-  const edge = surface.edge ? new THREE.Color(surface.edge) : null;
+  const edge = surface.edge && (own || grip) ? new THREE.Color(surface.edge) : null;
   if ((tex || (split && (own || grip)) || edge) && m.isMeshStandardMaterial) {
     const scale = part?.pattern_scale ?? 1;
     m.onBeforeCompile = (sh) => {
@@ -361,7 +374,26 @@ export function tsDressParts(parts, item, checked, { envMap = null, hologram = n
   g.children.forEach((m) => m.position.sub(centre));
   g.userData.size = size;
   g.userData.box = box;
+  // The prefab's own muzzle, and the front it gives: every gun points along +Z.
+  if (parts.muzzle) {
+    g.userData.muzzle = parts.muzzle.clone().sub(centre);
+    const m = g.userData.muzzle;
+    g.userData.forward = Math.abs(m.x) > Math.abs(m.z) ? new THREE.Vector3(Math.sign(m.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(m.z) || 1);
+  } else g.userData.forward = new THREE.Vector3(0, 0, 1);
   return g;
+}
+
+/** The turn about Y that points a dressed item's front down -Z (the way a player looks). */
+export function tsFacingForward(g) {
+  const f = g.userData.forward || new THREE.Vector3(0, 0, 1);
+  return Math.PI - Math.atan2(f.x, f.z);
+}
+
+/** A dressed item's muzzle in world space, or null when its prefab marks none. */
+export function tsMuzzleWorld(g) {
+  if (!g.userData.muzzle) return null;
+  g.updateWorldMatrix(true, false);
+  return g.userData.muzzle.clone().applyMatrix4(g.matrixWorld);
 }
 
 /**
@@ -413,8 +445,32 @@ export function createThemeStage(host, deps) {
   const wall = new THREE.Mesh(new THREE.BoxGeometry(7, 3.2, 0.25), wallMat);
   wall.position.set(0, 1.6, -3);
   fxSet.add(wall);
-  const mannequin = tsMannequin();
+  // The game's handgun bot, without its spawner's hologram base; a plain
+  // figure stands in until it loads, or if the game's models are not here.
+  const mannequin = new THREE.Group();
+  const standIn = tsMannequin();
+  mannequin.add(standIn);
   fxSet.add(mannequin);
+  let npc = null;
+  let headAt = null;
+  deps.vp._loadFigure?.('HandgunBotSpawner').then((built) => {
+    if (!built) return;
+    npc = new THREE.Mesh(built.geometry, built.materials);
+    npc.rotation.y = TS_NPC_YAW;
+    // The middle of the head, in the model's own space: the mean of its top 20 cm.
+    const p = built.geometry.attributes.position;
+    const top = built.geometry.boundingBox?.max.y ?? 1.8;
+    const sum = new THREE.Vector3();
+    let n = 0;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) > top - 0.2) { sum.x += p.getX(i); sum.y += p.getY(i); sum.z += p.getZ(i); n++; }
+    headAt = n ? sum.divideScalar(n) : null;
+    mannequin.remove(standIn);
+    mannequin.add(npc);
+    if (st.view === 'effects' && st.effect === 'body_hit' && st.variant === 'head') frameEffect();
+  }).catch(() => {});
+  const target = () => npc || standIn;
+  /** The head's middle in the world, or null before the bot has loaded. */
+  const headWorld = () => { if (!npc || !headAt) return null; mannequin.updateMatrixWorld(true); return npc.localToWorld(headAt.clone()); };
   const shooter = new THREE.Group();
   shooter.position.set(0.25, 1.35, 8);
   fxSet.add(shooter);
@@ -436,10 +492,13 @@ export function createThemeStage(host, deps) {
   turn.add(spin);
 
   const vfx = new Vfx(scene);
+  // Bullets bounce off the wall the impacts land on, as well as the floor.
+  const wallFace = { point: new THREE.Vector3(0, 0, -2.875), normal: new THREE.Vector3(0, 0, 1), within: (q) => Math.abs(q.x) < 3.5 && q.y < 3.2 };
   const st = {
     view: 'effects', effect: 'player_death', variant: null, team: 'blue', loop: true, slow: 1, radius: 3, rate: 3,
     checked: null, item: 'handgun', autoSpin: true, hologram: null, showCounter: true, next: 0, clock: 0,
-    shotAt: 0, rocketFlight: null, killT: -1, deadUntil: 0, visible: false, distance: 'shooter',
+    shotAt: 0, rocketFlight: null, killT: -1, deadUntil: 0, visible: false, distance: null,
+    focus: null, solo: false,
   };
   const patternCache = new Map();
 
@@ -456,9 +515,11 @@ export function createThemeStage(host, deps) {
     return tsDressParts(await partsOf(item), item, st.checked, { envMap, hologram, patternCache });
   }
 
-  // The muzzle is the end of the gun along its length: the prefab's longest
-  // horizontal axis, at the far end.
+  // The muzzle the prefab marks; failing that, the front end of the gun along
+  // its length.
   function muzzleOf(group) {
+    const marked = tsMuzzleWorld(group);
+    if (marked) return marked;
     const b = new THREE.Box3().setFromObject(group);
     const s = b.getSize(new THREE.Vector3());
     const c = b.getCenter(new THREE.Vector3());
@@ -472,9 +533,8 @@ export function createThemeStage(host, deps) {
     const built = await dressed(g === 'minigun' ? 'minigun' : g);
     if (token !== gunToken) return;
     gunHolder.clear();
-    // Turn the long axis to point down the range (-Z).
-    const s = new THREE.Box3().setFromObject(built).getSize(new THREE.Vector3());
-    if (s.x > s.z) built.rotation.y = Math.PI / 2;
+    // Point the muzzle down the range (-Z).
+    built.rotation.y = tsFacingForward(built);
     gunHolder.add(built);
   }
 
@@ -496,12 +556,20 @@ export function createThemeStage(host, deps) {
   }
 
   // -- views -------------------------------------------------------------------------
+  const distanceFor = () => st.distance || TS_DEFAULT_VIEW[st.effect] || '5';
   function frameEffect() {
     const at = effectPoint();
-    if (st.distance === 'shooter') { camera.position.set(1.1, 1.75, 10.5); controls.target.copy(at); }
-    else if (st.distance === 'side') { camera.position.set(at.x + 7, 1.8, at.z + 1); controls.target.copy(at); }
+    const dist = distanceFor();
+    if (dist === 'shooter') { camera.position.set(1.1, 1.75, 10.5); controls.target.copy(at); }
+    else if (dist === 'side') { camera.position.set(at.x + 7, 1.8, at.z + 1); controls.target.copy(at); }
+    else if (dist === 'close') {
+      // Side-on and near, so a 0.2 m flash or a hit fills the picture.
+      const off = st.effect === 'muzzle_flash' ? [1.1, 0.12, -0.35] : st.effect === 'body_hit' ? [1.2, 0.25, 2.1] : [1.8, 0.12, 0.9];
+      camera.position.copy(at).add(new THREE.Vector3(...off));
+      controls.target.copy(at);
+    }
     else {
-      const d = Number(st.distance);
+      const d = Number(dist);
       const dir = new THREE.Vector3(0.35, 0.18, 1).normalize();
       camera.position.copy(at).addScaledVector(dir, d);
       controls.target.copy(at);
@@ -511,9 +579,10 @@ export function createThemeStage(host, deps) {
   function effectPoint() {
     switch (st.effect) {
       case 'bullet_impact': case 'bullet_tracer': return new THREE.Vector3(0, 1.3, -2.87);
-      case 'muzzle_flash': return shooter.position.clone();
+      case 'muzzle_flash': { const g = gunHolder.children[0]; return g ? muzzleOf(g) : shooter.position.clone(); }
       case 'explosion': return new THREE.Vector3(0, 0.6, 0);
       case 'rocket_trail': case 'rocket_ignition': return new THREE.Vector3(0, 1.3, 3);
+      case 'body_hit': return st.variant === 'head' ? (headWorld() || new THREE.Vector3(0, 1.6, 0)) : new THREE.Vector3(0, 1.2, 0.1);
       default: return new THREE.Vector3(0, 1.2, 0);
     }
   }
@@ -528,7 +597,8 @@ export function createThemeStage(host, deps) {
     // The wall is what bullets land on; for anything else it is only in the way.
     wall.visible = ['bullet_impact', 'bullet_tracer'].includes(st.effect);
     wallMat.color.setHex(TS_VARIANT_WALL[st.effect === 'bullet_impact' ? (st.variant || 'concrete') : 'concrete']);
-    if (fx) { placeShooterGun(); frameEffect(); } else placeTurntable();
+    vfx.walls = wall.visible ? [wallFace] : [];
+    if (fx) { placeShooterGun().then(() => frameEffect()); frameEffect(); } else placeTurntable();
     vfx.clear();
     st.next = 0;
     renderSide();
@@ -539,6 +609,29 @@ export function createThemeStage(host, deps) {
     const muzzle = gunHolder.children[0] ? muzzleOf(gunHolder.children[0]) : shooter.position.clone();
     return { muzzle, chest: new THREE.Vector3(0, 1.3, 0), floor: new THREE.Vector3(0, 0, 0), center: new THREE.Vector3(0, 0.6, 0) };
   };
+  // The layer being edited, when "Only this layer" is ticked: for the effect on the bench only.
+  const onlyFor = (base, variant) => {
+    if (!st.solo || !st.focus || st.focus.layer === null || st.focus.layer === undefined) return null;
+    const [fb, fv] = String(st.focus.effect || '').split('.');
+    return fb === base && (fv || null) === (variant || null) ? st.focus.slot ?? null : null;
+  };
+  const play = (base, variant, anchors, opts) => vfx.play(base, variant, anchors, { ...opts, only: onlyFor(base, variant) });
+  /**
+   * Where a shot from `from` at `aim` meets the bot, and the surface's normal
+   * there. With `near`, the first surface within that many metres of the aim
+   * point, so a head shot lands on the head and not on the pistol held up in
+   * front of it.
+   */
+  function castAtTarget(from, aim, near = 0) {
+    const ray = new THREE.Raycaster(from, aim.clone().sub(from).normalize(), 0, 30);
+    mannequin.updateMatrixWorld(true);
+    const all = ray.intersectObject(target(), true);
+    const hit = (near ? all.find((h) => h.point.distanceTo(aim) < near) : null) || all[0];
+    if (!hit) return { hit: aim, normal: new THREE.Vector3(0, 0, 1) };
+    const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 0, 1);
+    if (n.dot(ray.ray.direction) > 0) n.negate();
+    return { hit: hit.point, normal: n };
+  }
   function fire() {
     shooter.updateMatrixWorld(true);
     const A = anchorsFor();
@@ -546,22 +639,28 @@ export function createThemeStage(host, deps) {
     const v = st.variant;
     const team = st.team;
     if (e === 'player_death') {
-      vfx.play('player_death', v, A, { team, shot: new THREE.Vector3(0, 0, -1) });
+      play('player_death', v, A, { team, shot: new THREE.Vector3(0, 0, -1) });
       mannequin.visible = false;
       st.deadUntil = st.clock + 1.6;
       return 2.4;
     }
     if (e === 'body_hit') {
-      const hit = new THREE.Vector3((Math.random() - 0.5) * 0.25, v === 'head' ? 1.68 : 1.25 + (Math.random() - 0.5) * 0.2, 0.16);
+      // Aim at the head or the chest of the model and take the point the shot meets.
+      const top = new THREE.Box3().setFromObject(target()).max.y || 1.8;
+      const head = headWorld() || new THREE.Vector3(0, top - 0.11, 0);
+      const aim = v === 'head'
+        ? head.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.06, (Math.random() - 0.5) * 0.05, 0))
+        : new THREE.Vector3((Math.random() - 0.5) * 0.22, top * 0.68 + (Math.random() - 0.5) * 0.2, 0);
+      const { hit, normal } = castAtTarget(A.muzzle, aim, v === 'head' ? 0.2 : 0);
       const shot = hit.clone().sub(A.muzzle).normalize();
-      vfx.play('bullet_tracer', 'handgun', { muzzle: A.muzzle, hit }, { team, shot });
-      vfx.play('body_hit', v, { hit }, { team, shot, normal: new THREE.Vector3(0, 0, 1) });
+      play('bullet_tracer', 'handgun', { muzzle: A.muzzle, hit }, { team, shot });
+      play('body_hit', v, { hit }, { team, shot, normal });
       return 0.9;
     }
     if (e === 'bullet_impact') {
       const hit = new THREE.Vector3((Math.random() - 0.5) * 2, 0.6 + Math.random() * 1.6, -2.87);
       const shot = hit.clone().sub(A.muzzle).normalize();
-      vfx.play('bullet_impact', v, { hit }, { team, shot, normal: new THREE.Vector3(0, 0, 1) });
+      play('bullet_impact', v, { hit }, { team, shot, normal: new THREE.Vector3(0, 0, 1) });
       return 0.7;
     }
     if (e === 'bullet_tracer' || e === 'muzzle_flash') {
@@ -570,15 +669,16 @@ export function createThemeStage(host, deps) {
       for (let i = 0; i < pellets; i++) {
         const hit = new THREE.Vector3((Math.random() - 0.5) * (gun === 'shotgun' ? 1.2 : 0.3), 1.3 + (Math.random() - 0.5) * (gun === 'shotgun' ? 0.9 : 0.2), -2.87);
         const shot = hit.clone().sub(A.muzzle).normalize();
-        vfx.play('bullet_tracer', gun, { muzzle: A.muzzle, hit }, { team, shot });
-        if (i === 0) vfx.play('muzzle_flash', gun, { muzzle: A.muzzle }, { team, shot });
-        vfx.play('bullet_impact', 'concrete', { hit }, { team, shot, normal: new THREE.Vector3(0, 0, 1) });
+        play('bullet_tracer', gun, { muzzle: A.muzzle, hit }, { team, shot });
+        if (i === 0) play('muzzle_flash', gun, { muzzle: A.muzzle }, { team, shot });
+        // The impacts are the wall's business, not the muzzle flash's: left out while a muzzle flash is looked at close.
+        if (!(e === 'muzzle_flash' && distanceFor() === 'close')) play('bullet_impact', 'concrete', { hit }, { team, shot, normal: new THREE.Vector3(0, 0, 1) });
       }
       return 1 / Math.max(0.2, st.rate);
     }
     if (e === 'explosion') {
       const r = st.radius;
-      vfx.play('explosion', v, { center: new THREE.Vector3(0, 0.5, 0), floor: new THREE.Vector3(0, 0, 0) }, { team: 'neutral', radius: r });
+      play('explosion', v, { center: new THREE.Vector3(0, 0.5, 0), floor: new THREE.Vector3(0, 0, 0) }, { team: 'neutral', radius: r });
       mannequin.visible = false;
       st.deadUntil = st.clock + 2;
       return 2.8;
@@ -587,9 +687,9 @@ export function createThemeStage(host, deps) {
     rocket.position.set(0.25, 1.35, 8);
     rocket.lookAt(0, 1.3, -3);
     rocket.visible = true;
-    const handle = vfx.play('rocket_trail', null, { rocket: rocket.position.clone() }, { team: 'neutral', follow: rocket });
+    const handle = play('rocket_trail', null, { rocket: rocket.position.clone() }, { team: 'neutral', follow: rocket });
     st.rocketFlight = { t: 0, handle, ignited: false };
-    vfx.play('muzzle_flash', 'rpg', { muzzle: rocket.position.clone() }, { team, shot: new THREE.Vector3(0, 0, -1) });
+    play('muzzle_flash', 'rpg', { muzzle: rocket.position.clone() }, { team, shot: new THREE.Vector3(0, 0, -1) });
     return 999;
   }
   function stepRocket(dt) {
@@ -598,13 +698,13 @@ export function createThemeStage(host, deps) {
     f.t += dt;
     if (!f.ignited && f.t >= 0.7) {
       f.ignited = true;
-      vfx.play('rocket_ignition', null, { rocket: rocket.position.clone() }, { team: 'neutral', follow: rocket, shot: new THREE.Vector3(0, 0, -1) });
+      play('rocket_ignition', null, { rocket: rocket.position.clone() }, { team: 'neutral', follow: rocket, shot: new THREE.Vector3(0, 0, -1) });
     }
     rocket.position.z -= 8 * dt;
     if (rocket.position.z <= -2.85 || f.t > 5) {
       f.handle?.stop();
       rocket.visible = false;
-      vfx.play('explosion', 'rocket', { center: rocket.position.clone(), floor: new THREE.Vector3(rocket.position.x, 0, rocket.position.z) }, { team: 'neutral', radius: 3 });
+      play('explosion', 'rocket', { center: rocket.position.clone(), floor: new THREE.Vector3(rocket.position.x, 0, rocket.position.z) }, { team: 'neutral', radius: 3 });
       st.rocketFlight = null;
       st.next = st.clock + 2.5;
     }
@@ -626,8 +726,12 @@ export function createThemeStage(host, deps) {
         seg([['blue', 'Blue'], ['orange', 'Orange'], ['neutral', 'Neutral']], st.team, (t) => { st.team = t; renderUi(); }),
         tsEl('button', { type: 'button', className: 'btn', onclick: () => { st.next = 0; }, title: 'Play it now' }, 'Play'),
         tsEl('label', { className: 'sw', title: 'Play it again and again' }, tsEl('input', { type: 'checkbox', checked: st.loop, onchange: (e) => { st.loop = e.target.checked; } }), 'Loop'),
-        tsEl('label', { className: 'sw', title: 'A quarter of the speed' }, tsEl('input', { type: 'checkbox', checked: st.slow < 1, onchange: (e) => { st.slow = e.target.checked ? 0.25 : 1; vfx.timeScale = st.slow; } }), 'Slow'),
-        seg([['shooter', 'Shooter'], ['side', 'Side'], ['1', '1 m'], ['5', '5 m'], ['15', '15 m']], st.distance, (d) => { st.distance = d; frameEffect(); renderUi(); }));
+        seg([['1', 'Speed 1×'], ['0.25', '¼'], ['0.1', '⅒']], String(st.slow), (x) => { st.slow = Number(x); vfx.timeScale = st.slow; renderUi(); }),
+        seg([['close', 'Close'], ['shooter', 'Shooter'], ['side', 'Side'], ['1', '1 m'], ['5', '5 m'], ['15', '15 m']], distanceFor(), (d) => { st.distance = d; frameEffect(); renderUi(); }));
+      if (st.focus && st.focus.layer !== null && st.focus.layer !== undefined && String(st.focus.effect || '').split('.')[0] === st.effect) {
+        ui.append(tsEl('label', { className: 'sw', title: 'Play only the layer you are editing, so you can see what each setting does to it' },
+          tsEl('input', { type: 'checkbox', checked: st.solo, onchange: (e) => { st.solo = e.target.checked; st.next = st.clock; } }), `Only layer ${st.focus.layer + 1}`));
+      }
       if (st.effect === 'bullet_tracer' || st.effect === 'muzzle_flash') {
         const r = tsEl('input', { type: 'range', min: 0.5, max: 15, step: 0.5, value: st.rate });
         const out = tsEl('b', {}, `${st.rate}/s`);
@@ -684,7 +788,7 @@ export function createThemeStage(host, deps) {
         if (b.thinned) side.append(tsEl('p', { className: 'hint bad' }, `Over budget: the game plays it at ${Math.round(b.scale * 100)}% of the particles${b.sizeScale < 0.999 ? ` and ${Math.round(b.sizeScale * 100)}% of the size` : ''}. The preview shows it thinned.`));
         side.append(tsEl('h5', {}, `${fx.layers.length} layer${fx.layers.length === 1 ? '' : 's'}`));
         fx.layers.forEach((L, i) => side.append(tsEl('div', { className: 'ts-layer' + (L.enabled ? '' : ' off') },
-          tsEl('b', {}, `${i + 1}. ${L.name || L.template || L.sprite.shape}`),
+          tsEl('b', {}, `${i + 1}. ${L.name || (L.template ? L.template.replace(/_/g, ' ').replace(/^./, (ch) => ch.toUpperCase()) : L.sprite.shape)}`),
           tsEl('small', {}, `${L.count}${L.rate ? ` + ${L.rate}/s` : ''} · ${L.sprite.shape} · ${L.blend} · ${L.lifetime.join('–')} s`))));
         const warns = (c.warnings || []).filter((w) => w.path.startsWith(`effects.${keyFx}`));
         for (const w of warns) side.append(tsEl('div', { className: 'scn-warn' }, tsEl('code', {}, w.path), ' ', w.message));
@@ -750,6 +854,7 @@ export function createThemeStage(host, deps) {
   raf = requestAnimationFrame(frame);
 
   function setEffect(e, v = null) {
+    if (st.effect !== e) st.distance = null;
     st.effect = e;
     st.variant = v;
     if (st.effect === 'bullet_tracer' || st.effect === 'muzzle_flash') st.rate = TS_FIRE_RATE[v] ?? 3;
@@ -768,7 +873,16 @@ export function createThemeStage(host, deps) {
       vfx.setTheme(st.checked);
       patternCache.clear();
       if (st.view === 'guns') placeTurntable(); else placeShooterGun();
+      // Play it again a moment after the last change, so every edit is seen at once.
+      if (st.view === 'effects' && !st.rocketFlight) st.next = st.clock + 0.12 * st.slow;
       renderSide();
+    },
+    /** The effect key ("muzzle_flash", "body_hit.head") and layer index being edited, or null. */
+    setFocus(focus) {
+      const was = JSON.stringify(st.focus);
+      const ok = focus && focus.effect && Number.isInteger(focus.layer) && focus.layer >= 0;
+      st.focus = focus && focus.effect ? { effect: focus.effect, layer: ok ? focus.layer : null, slot: ok && Number.isInteger(focus.slot) ? focus.slot : null } : null;
+      if (JSON.stringify(st.focus) !== was) renderUi();
     },
     setView(v) { st.view = v; renderUi(); arrange(); },
     setEffect,

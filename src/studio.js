@@ -39,6 +39,19 @@ const stdEl = (tag, props = {}, ...kids) => {
 /**
  * `deps`: { $, vp, scn (the scenario workspace), toast, resize(), mapObjects() }.
  */
+/**
+ * The layer being edited, for the bench: its number as the person sees it
+ * (`layer`) and its place among the layers the game plays (`slot`), which
+ * skips an entry that is not a layer at all.
+ */
+function stdFocus(theme, effect, layer) {
+  if (!effect) return null;
+  const list = theme && typeof theme === 'object' ? theme.effects?.[effect]?.layers : null;
+  if (!Array.isArray(list) || !Number.isInteger(layer) || layer < 0 || layer >= list.length) return { effect, layer: null };
+  const isLayer = (L) => L !== null && typeof L === 'object' && !Array.isArray(L);
+  return { effect, layer, slot: isLayer(list[layer]) ? list.slice(0, layer).filter(isLayer).length : null };
+}
+
 export function createStudio(deps) {
   const { $, vp, scn, toast } = deps;
   const st = {
@@ -89,6 +102,7 @@ export function createStudio(deps) {
       const themes = doc && typeof doc.themes === 'object' && !Array.isArray(doc.themes) ? doc.themes : {};
       const name = st.sel.theme && themes[st.sel.theme] ? st.sel.theme : (typeof doc?.theme === 'string' && themes[doc.theme] ? doc.theme : Object.keys(themes)[0]);
       st.stage.setTheme(name ? checkTheme(themes[name]) : null);
+      st.stage.setFocus(stdFocus(themes[name], st.sel.effect, st.sel.layer));
     });
   }
 
@@ -243,6 +257,12 @@ export function createStudio(deps) {
       if (kind === 'effect') { ensureStage().setEffect(a, b); setTab('effects'); }
       else if (kind === 'item') { ensureStage().setItem(a, b); setTab('guns'); }
       else if (kind === 'theme') pushTheme();
+    },
+    /** The effect and layer being edited, so the bench can play that layer alone. */
+    focus(effect, layer) {
+      const doc = scn.api.doc;
+      const theme = doc?.themes && typeof doc.themes === 'object' ? doc.themes[st.sel.theme] : null;
+      st.stage?.setFocus(stdFocus(theme, effect, layer));
     },
   };
   // The builder's steps (About … Events, Review), then the studio's own between them.

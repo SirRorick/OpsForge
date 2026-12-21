@@ -19,7 +19,7 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 export const ORDER = [
   'version.js',
   'unity.js', 'align.js', 'rules.js', 'format.js', 'publish.js', 'zip.js', 'wordmark.js', 'modio.js', 'packs.js', 'catalog.js',
-  'looks.js', 'gametypes.js', 'themeschema.js', 'themesdf.js', 'themecheck.js', 'themestarters.js',
+  'looks.js', 'gametypes.js', 'themeschema.js', 'themesdf.js', 'themecheck.js', 'themewords.js', 'themestarters.js',
   'scenarioschema.js', 'scenariocheck.js', 'scenario.js', 'scenarioengine.js', 'scenariowords.js', 'skin.js', 'prefablib.js',
   'ai.js', 'link.js', 'assistant.js', 'library.js',
   'placeholders.js', 'project.js', 'checkpoints.js', 'gizmo.js', 'scene.js',

@@ -171,7 +171,9 @@ export class Vfx {
     this.floorY = 0;
     this.checked = null;
     this.useStock = true;
-    this.colliders = null; // optional (pos) => { y } floor height under a point
+    this.colliders = null; // optional (pos) => floor height under a point
+    // Walls a bouncing particle meets: { point, normal, within(pos) }, beside the floor.
+    this.walls = [];
   }
 
   /** A checked theme (checkTheme's result), or null for stock only. */
@@ -225,7 +227,8 @@ export class Vfx {
    * Play an effect. `anchors` holds THREE.Vector3s by anchor word (muzzle, hit,
    * chest, floor, center, rocket); `opts.shot` is the shot direction, `opts.normal`
    * the hit's normal, `opts.team` a colour or blue/orange/neutral, `opts.radius`
-   * the blast radius, `opts.follow` an Object3D the layers ride (the rocket).
+   * the blast radius, `opts.follow` an Object3D the layers ride (the rocket),
+   * `opts.only` the one layer to play (the bench's "only this layer").
    * Returns a handle whose stop() ends the stream (a rocket that has burst).
    */
   play(base, variant, anchors = {}, opts = {}) {
@@ -239,6 +242,7 @@ export class Vfx {
     const handle = { emitters: [], stopped: false, stop() { this.stopped = true; } };
     found.e.layers.forEach((L, i) => {
       if (!L.enabled) return;
+      if (opts.only !== undefined && opts.only !== null && found.themed && opts.only !== i) return;
       const em = this._emitter(base, L, i, found.shapes, anchors, { shot, normal, team, scale, follow: opts.follow, handle });
       if (em) { this.emitters.push(em); handle.emitters.push(em); }
     });
@@ -278,6 +282,9 @@ export class Vfx {
       anchorOffset: origin.clone().sub(at), follow: ctx.follow || null,
       lastFollow: ctx.follow ? ctx.follow.getWorldPosition(new THREE.Vector3()) : null,
       t: -L.delay, started: false, burstsDone: 0, rateAcc: 0, metreAcc: 0,
+      // A stream runs for emit_for (the rocket trail: its whole flight unless
+      // emit_for says otherwise); with emit_for 0 the game streams nothing.
+      rateFor: base === 'rocket_trail' ? (L.emitForSet ? L.emit_for : 30) : (L.emit_for || 0),
       runFor: base === 'rocket_trail' ? (L.emitForSet ? L.emit_for : 30) : Math.max(0.05, L.emit_for || 0, ...(L.bursts || []).map((b) => b[0] + 0.05)),
       particles: [],
       hit: anchors.hit || null, muzzle: anchors.muzzle || null,
@@ -366,7 +373,7 @@ export class Vfx {
         for (let i = em.burstsDone; i < L.bursts.length; i++) {
           if (em.t >= L.bursts[i][0]) { this._spawn(em, L.bursts[i][1]); em.burstsDone = i + 1; } else break;
         }
-        if (emitting && L.rate > 0) {
+        if (emitting && L.rate > 0 && em.t <= em.rateFor) {
           em.rateAcc += L.rate * Math.min(step, em.t - Math.max(0, t0));
           const n = Math.floor(em.rateAcc);
           if (n > 0) { this._spawn(em, n); em.rateAcc -= n; }
@@ -407,6 +414,14 @@ export class Vfx {
           if (L.bounce) {
             const fy = this.colliders ? this.colliders(p.pos) : this.floorY;
             if (p.pos.y < fy && p.vel.y < 0) { p.pos.y = fy; p.vel.y = -p.vel.y * 0.45; p.vel.x *= 0.75; p.vel.z *= 0.75; p.vel.y *= 0.75; }
+            for (const w of this.walls) {
+              const d = tmp.copy(p.pos).sub(w.point).dot(w.normal);
+              const into = p.vel.dot(w.normal);
+              if (d < 0 && into < 0 && (!w.within || w.within(p.pos))) {
+                p.pos.addScaledVector(w.normal, -d);
+                p.vel.addScaledVector(w.normal, -2 * into).multiplyScalar(0.6);
+              }
+            }
           }
         }
         p.rot += p.spin * step;

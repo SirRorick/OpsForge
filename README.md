@@ -453,9 +453,13 @@ a map, so they have a tab of their own.
     flashes, impacts, hits, explosions, rockets, every gun and piece of gear
     part by part, the pickup holograms and the kill confirm. Start blank or
     from Ember, Neon grid or Frost. **Look** says who wears which: the whole
-    scenario, a team, a player, a tag or a skin. Each change shows on the bench
-    straight away: an effect on a loop at 1, 5 or 15 m in each team's colour,
-    or a gun turning, firing, as either hologram.
+    scenario, a team, a player, a tag or a skin. Every setting is in plain
+    words, and the ones that would make no difference to a layer as it stands
+    are set apart with the reason. Each change shows on the bench straight
+    away: an effect on a loop, close up or at 1, 5 or 15 m, at full, a quarter
+    or a tenth of the speed, one layer on its own if you like, in each team's
+    colour; hits land on the game's handgun bot; or a gun turning, firing, as
+    either hologram.
   - **Try it ▶** plays the scenario on this map in first person, with lobby
     bots, from the lobby to the result: rules, scoring, rounds, waves and
     triggers as the guide describes them, effects in each player's theme, and a
