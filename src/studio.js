@@ -2,11 +2,12 @@
 // studio.js — the scenario & theme studio
 // ---------------------------------------------------------------------------
 // The editor's second workspace. "Map" is the map editor; "Studio" (the scenario & theme studio)
-// takes the window over: the scenario's forms down the left, and on the right
+// takes the window over: the scenario's steps down the left, and on the right
 // the map, the effects bench, the guns on their turntable, or the play test.
-// The forms are scenarioui.js's; this adds the studio's own sections (the
-// guide, damage boxes, themes, the look, the play test) and switches the
-// right-hand side to whatever is being edited.
+// The steps are scenariobuilder.js's, run by scenarioui.js's workspace; this
+// adds the studio's own (Themes, Look with the damage box sounds, Try it)
+// between Events and Review, and switches the right-hand side to whatever is
+// being edited.
 //
 // Top-level names start `std` (the bundle is one scope).
 // ---------------------------------------------------------------------------
@@ -14,12 +15,11 @@
 import { createThemeStage } from './themestage.js';
 import { renderThemesSection, renderLookSection } from './themeui.js';
 import { THEME_STARTERS } from './themestarters.js';
-import { renderWizard } from './scenariowizard.js';
+import { createScenarioBuilder } from './scenariobuilder.js';
 import { createPlayTest } from './playtest.js';
 import { checkTheme } from './themecheck.js';
 import { SCN_MODES, SCN_TEAM_MODES, SCN_ARENA_BOTS } from './scenarioschema.js';
 import { checkScenario } from './scenario.js';
-import { scenarioSummary } from './scenariocheck.js';
 
 const STD_MODE_NAME = Object.fromEntries(SCN_MODES.map((m) => [m.id, m.name]));
 const STD_LOG_CLASS = { event: 'ev', ran: 'ran', failed: 'bad', skip: 'skip', wait: 'wait', counter: 'ctr', state: 'st', match: 'st', round: 'st', wave: 'st', warn: 'bad' };
@@ -43,7 +43,7 @@ export function createStudio(deps) {
   const { $, vp, scn, toast } = deps;
   const st = {
     on: false, tab: 'map', stage: null, sel: { theme: null, tab: 'effects', effect: null, layer: 0, shape: null, pattern: null, surface: 'gun' },
-    wizard: null, play: { mode: null, team: 1, bots: { 1: 1, 2: 2 }, lobbyBot: 'SMG', last: null, filter: 'all' }, edHome: null,
+    play: { mode: null, team: 1, bots: { 1: 1, 2: 2 }, lobbyBot: 'SMG', last: null, filter: 'all' }, edHome: null,
   };
   let play = null;
 
@@ -51,12 +51,10 @@ export function createStudio(deps) {
   const stage = $('stage');
   const tabs = stdEl('div', { id: 'studio-tabs', className: 'seg', hidden: true });
   const host = stdEl('div', { id: 'theme-stage', hidden: true });
-  const wizard = stdEl('div', { id: 'scn-wizard', hidden: true });
   stage.append(host, tabs);
-  $('app').append(wizard);
 
   function renderTabs() {
-    const list = [['map', 'Map'], ['effects', 'Effects'], ['guns', 'Guns & gear'], ['play', 'Play test ▶']];
+    const list = [['map', 'Your map'], ['effects', 'Effects'], ['guns', 'Guns & gear'], ['play', 'Try it ▶']];
     tabs.replaceChildren(...list.map(([k, l]) => stdEl('button', { type: 'button', className: 'btn' + (k === st.tab ? '' : ' ghost') + (k === 'play' ? ' accent' : ''), onclick: () => setTab(k) }, l)));
   }
   function ensureStage() {
@@ -115,7 +113,6 @@ export function createStudio(deps) {
     if (!st.on) return;
     if (play?.running) play.stop();
     st.on = false;
-    hideWizard();
     st.stage?.hide();
     tabs.hidden = true;
     document.documentElement.classList.remove('studio');
@@ -127,49 +124,16 @@ export function createStudio(deps) {
     deps.resize();
   }
 
-  // ---- the guide ------------------------------------------------------------------------
-  function startGuided() {
+  // ---- a scenario that only restyles ----------------------------------------------------------
+  /** Start a scenario that only changes the look: one of OpsForge's starter themes, worn by everyone. */
+  function startRestyle() {
     if (!st.on) enter();
-    wizard.hidden = false;
-    document.documentElement.classList.add('wizard');
-    st.wizard = renderWizard(wizard, {
-      mapObjects: deps.mapObjects, themes: THEME_STARTERS, manager: scn.api.manager,
-      done: (text) => { hideWizard(); scn.openGenerated(text, 'guide'); toast('Created. The checklist shows what is left; Play test tries it on this map.'); },
-      cancel: hideWizard,
-    }, st.wizard && st.wizard.step < 8 ? st.wizard : undefined);
-  }
-  function hideWizard() {
-    wizard.hidden = true;
-    document.documentElement.classList.remove('wizard');
-    deps.resize();
-  }
-
-  function renderGuide(body, api) {
-    const d = api.doc;
-    const f = api.form;
-    body.append(f.el('h3', {}, 'Checklist'),
-      f.el('p', { className: 'hint' }, 'Where this scenario stands, in the order that usually works. Each line opens the section that does it.'));
-    let fit = null;
-    try { fit = checkScenario(d, deps.mapObjects()); } catch { /* not readable */ }
-    const s = scenarioSummary(d) || {};
-    const themes = d.themes && typeof d.themes === 'object' ? Object.keys(d.themes) : [];
-    const items = [
-      [!!(d.name || d.id), 'It has a name and an id', 'general'],
-      [!!s.modes?.length, s.modes?.length ? `Modes: ${s.modes.map((m) => STD_MODE_NAME[m]).join(', ')}` : 'Choose its modes (or leave it for any mode)', 'modes'],
-      [fit ? fit.fits : false, fit?.fits ? 'It fits this map' : 'It does not fit this map yet: see the Manager tab or Modes', 'modes'],
-      [(d.triggers || []).length > 0, `${(d.triggers || []).length} trigger(s): what happens during the match`, 'triggers'],
-      [themes.length > 0, themes.length ? `${themes.length} theme(s): ${themes.join(', ')}` : 'A theme, if it should look different', 'themes'],
-      [!!(d.theme || themes.length === 0 || (d.modes && JSON.stringify(d.modes).includes('"theme"'))), themes.length ? 'Who wears which theme' : 'Nobody needs a theme yet', 'look'],
-      [!!st.play.last, st.play.last ? `Play tested: ${st.play.last.result?.text || 'stopped before the end'}` : 'Play it on this map', 'playtest'],
-      [!!api.result?.ok, api.result?.ok ? 'The Manager would accept the file' : `The Manager would refuse it: ${api.result?.errors?.[0]?.message || ''}`, 'json'],
-    ];
-    const list = f.el('ol', { className: 'std-check' });
-    for (const [done, text, go] of items) list.append(f.el('li', { className: done ? 'ok' : '' }, f.el('button', { type: 'button', onclick: () => api.go(go) }, `${done ? '✓' : '○'} ${text}`)));
-    body.append(list,
-      f.el('div', { className: 'scn-actions' },
-        f.el('button', { type: 'button', className: 'btn ghost', onclick: () => scn.saveFile() }, 'Save file'),
-        f.el('button', { type: 'button', className: 'btn ghost', onclick: () => scn.openPublishDialog() }, 'Publish or update on mod.io…'),
-        f.el('button', { type: 'button', className: 'btn ghost', onclick: startGuided }, 'Guided questions (a new scenario)…')));
+    const s = THEME_STARTERS.find((x) => x.id === 'ember') || THEME_STARTERS[0];
+    const name = s.theme.name || s.name;
+    st.sel.theme = name;
+    const doc = { version: 1, id: 'my-look', name: 'My look', themes: { [name]: JSON.parse(JSON.stringify(s.theme)) }, theme: name };
+    scn.openGenerated(JSON.stringify(doc, null, 2), 'themes');
+    toast('A scenario that only changes the look. Change this theme, or add another starter under Themes.');
   }
 
   // ---- damage boxes (the mapObjects block) ------------------------------------------------
@@ -178,8 +142,8 @@ export function createStudio(deps) {
     const f = api.form;
     const boxes = deps.mapObjects().filter((o) => /^DamageBox/.test(o.type));
     const labels = [...new Set(boxes.map((o) => o.props?.label).filter((l) => typeof l === 'string' && l))].sort();
-    body.append(f.el('h3', {}, 'Damage boxes'),
-      f.el('p', { className: 'hint' }, `Whether a damage box plays its warning sound. A box takes the entry with its label, else the entry without one, else the map's own switch (the inspector's "Plays its warning sound"). A setMapObject trigger changes it during the match. This map has ${boxes.length} damage box${boxes.length === 1 ? '' : 'es'}${labels.length ? `, labelled ${labels.join(', ')}` : ''}. Needs Manager 1.7.22015.`));
+    body.append(f.el('h4', {}, 'Damage box sounds'),
+      f.el('p', { className: 'hint' }, `Whether a damage box plays its warning sound. A box takes the entry with its label, else the entry without one, else the map's own switch (the inspector's "Plays its warning sound"). An event ("Change crates or damage boxes") can change it during the match. This map has ${boxes.length} damage box${boxes.length === 1 ? '' : 'es'}${labels.length ? `, labelled ${labels.join(', ')}` : ''}. Needs the newer Manager.`));
     const list = Array.isArray(d.mapObjects) ? d.mapObjects : [];
     const tidy = () => { if (list.length) d.mapObjects = list; else delete d.mapObjects; };
     list.forEach((e, i) => {
@@ -212,7 +176,7 @@ export function createStudio(deps) {
     if (!list.includes(st.play.mode)) st.play.mode = list.find((m) => mapCan.has(m)) || list[0];
     const mode = st.play.mode;
     const team = SCN_TEAM_MODES.includes(mode) && mode !== 'Survival';
-    body.append(f.el('h3', {}, 'Play test'),
+    body.append(f.el('h3', { className: 'sb-title' }, 'Try it on this map'),
       f.el('p', { className: 'hint' }, 'Play this scenario on this map, in the browser: the rules, triggers, scoring, rounds and waves run as the Manager\'s guide describes them, and the effects are drawn in each player\'s theme. Bots walk the map\'s bot grid. Bot strength, reload time and the objective timings are OpsForge\'s stand-ins, not the game\'s numbers.'));
     const row = f.el('div', { className: 'scn-params' },
       f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'mode'), f.select(list.map((m) => [m, `${STD_MODE_NAME[m]}${mapCan.has(m) ? '' : ' (the map cannot play it)'}`]), mode, (v) => { st.play.mode = v; api.rerender(); })));
@@ -281,18 +245,19 @@ export function createStudio(deps) {
       else if (kind === 'theme') pushTheme();
     },
   };
+  // The builder's steps (About … Events, Review), then the studio's own between them.
+  const builder = createScenarioBuilder({ scn, toast, mapObjects: deps.mapObjects });
+  scn.onOpen(() => builder.reset());
   scn.addSections([
-    { key: 'guide', label: 'Checklist', after: null, studioOnly: true, live: true, render: renderGuide },
-    { key: 'damage', label: 'Damage boxes', after: 'bots', render: renderDamage, live: true },
-    { key: 'themes', label: 'Themes', after: 'triggers', render: (body, api) => renderThemesSection(body, api, ctx) },
-    { key: 'look', label: 'Look', after: 'themes', render: (body, api) => renderLookSection(body, api, ctx) },
-    { key: 'playtest', label: 'Play test ▶', after: 'look', studioOnly: true, accent: true, live: true, render: renderPlay },
+    { key: 'themes', label: 'Themes', order: 90, render: (body, api) => renderThemesSection(body, api, ctx) },
+    { key: 'look', label: 'Look', order: 100, live: true, render: (body, api) => { renderLookSection(body, api, ctx); renderDamage(body, api); } },
+    { key: 'playtest', label: 'Try it ▶', order: 110, studioOnly: true, accent: true, live: true, render: renderPlay },
   ]);
 
   return {
     get on() { return st.on; },
     enter, leave, toggle() { if (st.on) leave(); else enter(); },
-    startGuided,
+    startRestyle,
     /** The scenario changed: the bench follows the theme being edited. */
     changed() { if (st.stage) pushTheme(); },
     section(key) {

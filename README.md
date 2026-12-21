@@ -404,11 +404,11 @@ a map, so they have a tab of their own.
   that end on a wipe-out, first to three, a starting loadout, a medic on each
   team, growing Survival waves, bots around a labelled object. **Open file** and
   **From mod.io** open one you already have, or anybody's published one.
-- **Edit in the studio** opens the scenario in the **Studio** (below): a form
-  for every part of it, built from the Manager's scenario authoring guide, and
-  the raw JSON. The two are the same file, so either can be used and switching
-  loses nothing. Labels on the map and the tags the scenario declares are
-  offered as you type.
+- **Edit in the studio** opens the scenario in the **Studio** (below), one
+  step at a time in plain words, built from the Manager's scenario authoring
+  guide, with the raw JSON as the last step. The steps and the JSON are the
+  same file, so either can be used and switching loses nothing. Labels on the
+  map and the roles the scenario declares are offered where they fit.
 - **It is checked as you type, the way the Manager checks it when it is
   added**: the guide's import checks in the guide's order, so the first error
   shown is the one the Manager would show, followed by the rest and by the
@@ -429,11 +429,26 @@ a map, so they have a tab of their own.
 - **The studio.** **Studio**, beside **Map** in the top bar, is the second
   workspace: the scenario down the left, and on the right the map, an effects
   bench, a turntable of the guns and gear, or a play test.
-  - **Guided, step by step** writes a scenario from a few questions: what kind
-    of match, its name, modes, timings, teams, weapons, look, and what should
-    happen in it (kill streaks called out, overtime, a penalty for walking into
-    a wall, a call when the flag is taken…). A **Checklist** then says what is
-    left, each line opening the section that does it.
+  - **Start a new scenario** walks it in numbered steps: About, Game modes,
+    The match, Weapons, Teams and players, Bots, Scoring and winning, Events,
+    Themes, Look, Try it and Review. **Back** and **Next** sit under every
+    step, and any step can be opened from the list. Each step shows the
+    settings most people want; **More settings** holds the rest, so nothing
+    the guide allows is out of reach. A setting you have not touched says
+    **Game default**. One you have changed says **Host can change** (the
+    person running the match can still change it in the lobby) or **Fixed**
+    (greyed out there); click it to switch, ↺ puts the default back.
+  - **Events** start from a ready-made list (a welcome, half time, a kill
+    streak called out, the flag carrier shown through walls, end after a wave,
+    points for crates, a VIP bounty…) or are written from scratch: when
+    something happens, only if something is true, then do something. Every
+    event reads back as a sentence as you change it.
+  - **Review** is the whole scenario on one page: anything the Manager would
+    refuse, with a link to the step that fixes it, then everything you set
+    (or every setting there is) to fine-tune in place. **Save file** and
+    **Publish** are there and at the top.
+  - **Restyle the effects and guns** on the start page opens a scenario that
+    only carries a look, starting from Ember.
   - **Themes** restyle the effects and the guns: deaths, tracers, muzzle
     flashes, impacts, hits, explosions, rockets, every gun and piece of gear
     part by part, the pickup holograms and the kill confirm. Start blank or
@@ -441,7 +456,7 @@ a map, so they have a tab of their own.
     scenario, a team, a player, a tag or a skin. Each change shows on the bench
     straight away: an effect on a loop at 1, 5 or 15 m in each team's colour,
     or a gun turning, firing, as either hologram.
-  - **Play test ▶** plays the scenario on this map in first person, with lobby
+  - **Try it ▶** plays the scenario on this map in first person, with lobby
     bots, from the lobby to the result: rules, scoring, rounds, waves and
     triggers as the guide describes them, effects in each player's theme, and a
     log of what each trigger did. Bot strength and some timings are OpsForge's
@@ -449,9 +464,10 @@ a map, so they have a tab of their own.
     shoots, <kbd>R</kbd> reloads, <kbd>E</kbd> grabs, <kbd>Q</kbd> drops,
     <kbd>1</kbd>–<kbd>9</kbd> switch, <kbd>Tab</kbd> shows scores, <kbd>Esc</kbd>
     comes back.
-  - **Manager** picks the build the file is for. Themes, the damage boxes'
-    warning sound and the newest trigger events need Manager 1.7.22015; written
-    for 1.7.21842, anything it would refuse is an error. Publishing a scenario
+  - **Manager** (About → More settings) picks the build the file is for.
+    Themes, the damage boxes' warning sound and the newest trigger events need
+    Manager 1.7.22015; written for 1.7.21842, anything it would refuse is an
+    error. Publishing a scenario
     with a theme also tags it `VFX Themes`, so people looking for themes find it.
 - **Player skins.** A skin is the character model other players see you as.
   The Manager makes one from an FBX, writing the model and the humanoid rig the

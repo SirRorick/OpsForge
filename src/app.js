@@ -8186,7 +8186,7 @@ const managerDeps = () => ({
   onProjectChange: () => {},
   // The studio: the scenario editor's own workspace, its themes and a play test.
   enterStudio: () => studio?.enter(),
-  startGuided: () => studio?.startGuided(),
+  startRestyle: () => studio?.startRestyle(),
   onScenarioChange: () => studio?.changed(),
   onSection: (key) => studio?.section(key),
 });

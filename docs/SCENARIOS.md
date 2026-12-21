@@ -22,29 +22,31 @@ reported as an error.
 ## In OpsForge: the studio
 
 **Studio**, beside **Map** in the top bar, takes the window over: the
-scenario's forms down the left, and on the right the map, the effects bench,
-the guns and gear on a turntable, or a play test. The Manager tab's **Edit in
-the studio** opens the same place.
+scenario down the left, one step at a time, and on the right the map, the
+effects bench, the guns and gear on a turntable, or a play test. The Manager
+tab's **Edit in the studio** opens the same place.
 
-- **Start**: **Guided, step by step** asks what kind of match it should be
-  (team fight, rounds, protect the VIP, free for all with kill streaks,
-  Survival waves, capture the flag, domination, or from scratch), then its
-  name, modes, timings, teams, weapons, look and what should happen during
-  it (a welcome message, kill streaks, overtime, a half-time message, a
-  penalty for walking into a wall, crate bonuses, a VIP bounty, a call when the
-  flag is taken, an ambush around a label), and writes a scenario the Manager
-  accepts, to adjust from there. Or start from a template, a file, or mod.io.
-- **Checklist** says where the scenario stands: a name, its modes, whether it
-  fits this map, its triggers, its themes and who wears them, a play test, and
-  whether the Manager would accept the file. Each line opens the section that
-  does it.
-- **Sections**: General, Modes & rules (each rule with its lock), Teams,
-  players & tags, Weapons, Bots, Damage boxes, Counters, Triggers, Themes,
-  Look, Play test, and the JSON itself. Forms and JSON edit the same text.
-  Every trigger card says in a sentence what it does ("When a player dies, if
-  their team is 2: show a message…"). Nested parts the guide describes at
-  length (waves, win conditions, scalers, counter hooks) are edited as JSON
-  inside the form.
+- **Start**: a new scenario, a restyle (a scenario that only carries a look),
+  a file, mod.io, one kept in this browser, or an example.
+- **The steps**: About, Game modes, The match, Weapons, Teams and players,
+  Bots, Scoring and winning, Events, Themes, Look, Try it, Review, and The file
+  (the JSON itself). Every setting the guide describes has a place in plain
+  words, with the lobby's own name under it; the ones most people leave alone
+  are under **More settings** in each step. Steps that differ by mode have a
+  switch for the mode, and **Copy to another mode…** copies one mode's set-up
+  to another.
+- **Rules and locks**: a rule you have not set says **Game default**. Once
+  set, it says **Host can change** (the host may change it back in the lobby)
+  or **Fixed** (the scenario's `locked` list: greyed out in the lobby); ↺
+  returns it to the default.
+- **Scoring and winning**: the mode's own points, your own numbers for a kill,
+  a death and a wave, or events that give every point; rounds; how the match
+  ends; and who wins, with "all of" and "any of" groups.
+- **Events and tallies**: ready-made events, or your own as "when … only if …
+  then …", each read back as a sentence while you change it. Tallies
+  (counters) count something per player, per team or for the match.
+- **Review**: what the Manager would refuse, each with a link to its step;
+  then what you changed, or every setting, to fine-tune in one place.
 - **The check** runs on every edit. It is the guide's §10, in the guide's
   order, so the first error is the one the Manager would show. The guide's §12
   pitfalls come back as warnings. Beside it, whether **this map** runs it.
@@ -58,13 +60,14 @@ the studio** opens the same place.
 
 `src/scenarioschema.js` is the guide as data, `src/scenariocheck.js` the
 check, `src/scenario.js` the map's side, `src/scenarioengine.js` the rules
-running, `src/scenariowizard.js` the guided questions, `src/scenarioui.js` the
-forms and `src/studio.js` the studio around them. The guide is the last word: a
+running, `src/scenariowords.js` the plain words for all of it and the
+ready-made events, `src/scenariobuilder.js` the steps, `src/scenarioui.js` the
+workspace around them and `src/studio.js` the studio. The guide is the last word: a
 file this accepts and the Manager refuses is a bug here.
 
 ## The play test
 
-**Play test ▶** plays the scenario on the map you have open, in the browser,
+**Try it ▶** plays the scenario on the map you have open, in the browser,
 first person: you and lobby bots in the mode you choose, from the lobby
 (<kbd>Enter</kbd> starts the countdown) to the end of the match. The rules,
 locks, health, loadouts, scoring, rounds, waves, permadeath, the winner and

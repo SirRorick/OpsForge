@@ -26,6 +26,7 @@ import { checkTheme, thByteLength } from './themecheck.js';
 import { thSpriteMask, thShapeCoverage } from './themesdf.js';
 import { tsPatternCanvas } from './themestage.js';
 import { SCN_MODE_IDS } from './scenarioschema.js';
+import { SW_MODE_NAME } from './scenariowords.js';
 import { THEME_STARTERS, tuFreeName } from './themestarters.js';
 
 const tuIsObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -641,7 +642,7 @@ export function renderLookSection(body, api, ctx) {
   for (const m of modes) {
     const sec = d.modes[m];
     const scopes = Array.isArray(sec.scopes) ? sec.scopes : [];
-    body.append(tuEl('h4', {}, m));
+    body.append(tuEl('h4', {}, SW_MODE_NAME[m] || m));
     const ensure = (type, id) => {
       let s = scopes.find((x) => x?.scopeType === type && x?.id === id);
       if (!s) { s = { scopeType: type, id }; scopes.push(s); sec.scopes = scopes; }
@@ -659,7 +660,7 @@ export function renderLookSection(body, api, ctx) {
       body.append(tuEl('label', { className: 'scn-f' }, tuEl('span', {}, s.scopeType === 'player' ? `Player slot ${s.id}` : `Tag "${s.id}"`),
         pick(s.theme, (v) => { tuPut(s, 'theme', v); api.commit(); }, '(their team\'s)')));
     }
-    body.append(tuEl('small', { className: 'hint' }, 'Tags and player slots come from Teams, players & tags.'));
+    body.append(tuEl('small', { className: 'hint' }, 'Tags come from the roles in Teams and players.'));
   }
   body.append(tuEl('h4', {}, 'By skin'), tuEl('p', { className: 'hint' }, 'A player wearing this skin (its mod.io id) is drawn in this theme, whatever else applies.'));
   const list = Array.isArray(d.skinThemes) ? d.skinThemes : [];

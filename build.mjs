@@ -20,10 +20,10 @@ export const ORDER = [
   'version.js',
   'unity.js', 'align.js', 'rules.js', 'format.js', 'publish.js', 'zip.js', 'wordmark.js', 'modio.js', 'packs.js', 'catalog.js',
   'looks.js', 'gametypes.js', 'themeschema.js', 'themesdf.js', 'themecheck.js', 'themestarters.js',
-  'scenarioschema.js', 'scenariocheck.js', 'scenario.js', 'scenarioengine.js', 'skin.js', 'prefablib.js',
+  'scenarioschema.js', 'scenariocheck.js', 'scenario.js', 'scenarioengine.js', 'scenariowords.js', 'skin.js', 'prefablib.js',
   'ai.js', 'link.js', 'assistant.js', 'library.js',
   'placeholders.js', 'project.js', 'checkpoints.js', 'gizmo.js', 'scene.js',
-  'vfx.js', 'themestage.js', 'themeui.js', 'scenariowizard.js', 'playtest.js',
+  'vfx.js', 'themestage.js', 'themeui.js', 'playtest.js', 'scenariobuilder.js',
   'scenarioui.js', 'studio.js', 'skinui.js', 'app.js',
 ];
 

@@ -7,12 +7,13 @@
 //   the Scenario tab   which scenario is open, the Manager's import check and
 //                      the map's fit, both live; open, save, publish; the
 //                      scenarios kept in this browser.
-//   the editor         a wide panel over the viewport with a form for every
-//                      part of a scenario, built from scenarioschema.js, and
-//                      the raw JSON beside it. Both edit the same text.
+//   the editor         the studio's left column: the steps the studio and the
+//                      builder (scenariobuilder.js) register, in their order,
+//                      with Back and Next, and the file itself last. Every
+//                      step and the file edit the same text.
 //
-// The text is the scenario. Forms rewrite it as plain two-space JSON; the
-// JSON view edits it directly. Nothing about a scenario enters the map file.
+// The text is the scenario. Steps rewrite it as plain two-space JSON; the
+// file view edits it directly. Nothing about a scenario enters the map file.
 // It is kept in this browser (localStorage) and, in LBE mode, in the project.
 //
 // app.js hands in what it owns (dialogs, toasts, sign-in, the map's objects);
@@ -20,16 +21,10 @@
 // because the bundle is one scope.
 // ---------------------------------------------------------------------------
 
-import {
-  SCN_MODES, SCN_MODE_IDS, SCN_TEAM_MODES, scnRulesFor, SCN_STATS, SCN_HOLSTER_SLOTS, SCN_EVENTS, SCN_EVENT_NAMES,
-  SCN_CONDITIONS, SCN_COMPARES, SCN_ACTIONS, SCN_ACTION_NAMES, SCN_WEAPON_SETTINGS, SCN_WEAPON_NORMAL, SCN_BOT_GROUPS,
-  SCN_BOT_PARAMS, SCN_COUNTER_PER, SCN_PLAY_STATES, SCN_ARENA_BOTS, SCN_STANDINGS, SCN_HOLSTER_WEAPONS,
-  SCN_DURING, SCN_MANAGERS, SCN_MANAGER_LATEST,
-} from './scenarioschema.js';
-import { validateScenario, scenarioDeclaredTags, scenarioSummary } from './scenariocheck.js';
+import { SCN_MODES, SCN_MANAGERS, SCN_MANAGER_LATEST } from './scenarioschema.js';
+import { validateScenario, scenarioSummary } from './scenariocheck.js';
 import { checkScenario } from './scenario.js';
 import { drawWordmark } from './wordmark.js';
-import { sceDescribeTrigger } from './scenarioengine.js';
 import {
   modioToken, modioCachedUsername, modioSearchTagged, modioMyTagged, modioFetchModFiles, modioBlobOf,
   modioPublishScenario, modioListingProblem, modioUrlOrNull, SCENARIO_TAG, MODIO_NAME_MAX, MODIO_SUMMARY_MAX,
@@ -40,8 +35,6 @@ const SCU_CURRENT = 'opsforge.scenario.current';
 const SCU_MANAGER = 'opsforge.scenario.manager';
 const SCU_MAX_KEPT = 40;
 const SCU_MODE_NAME = Object.fromEntries(SCN_MODES.map((m) => [m.id, m.name]));
-const SCU_SLOTS = Array.from({ length: 10 }, (_, i) => `player${i + 1}`);
-const SCU_WEAPON_WORDS = ['Handgun', 'SMG', 'Shotgun', 'Sniper', 'Grenade', 'Healthpack', 'RiotShield', 'RPG', 'Flashbang'];
 
 // -- templates ----------------------------------------------------------------
 // The first four are the Manager's scenario authoring guide's own examples
@@ -171,20 +164,6 @@ function scuSelect(options, value, onchange, { blank, title } = {}) {
   return s;
 }
 
-/** Set or delete a key: undefined and '' delete. */
-function scuPut(obj, key, value) {
-  if (value === undefined || value === '' || (typeof value === 'number' && Number.isNaN(value))) delete obj[key];
-  else obj[key] = value;
-}
-
-/** Parse what a number box holds, keeping ints ints. */
-const scuNum = (s, int) => {
-  if (String(s).trim() === '') return undefined;
-  const n = Number(s);
-  if (!Number.isFinite(n)) return undefined;
-  return int ? Math.trunc(n) : n;
-};
-
 /** Draw the default picture for a scenario: 1280 x 720, its name and modes, badged. */
 export async function scenarioCardImage(data) {
   const c = document.createElement('canvas');
@@ -244,8 +223,10 @@ export function createScenarioWorkspace(deps) {
     section: 'general', mode: null, editorOpen: false, studio: false,
     manager: (() => { try { const v = Number(scuStore()?.getItem(SCU_MANAGER)); return SCN_MANAGERS[v] ? v : SCN_MANAGER_LATEST; } catch { return SCN_MANAGER_LATEST; } })(),
   };
-  // Sections the studio adds (the guide, damage boxes, themes, look, play test).
+  // The steps the studio adds (the builder's, themes, look, try it), each with an `order`.
   const extras = [];
+  // Called when a different scenario opens.
+  const openHooks = [];
 
   // -- state ------------------------------------------------------------------
 
@@ -259,10 +240,10 @@ export function createScenarioWorkspace(deps) {
   }
 
   /** Make `text` the scenario. `from` is 'json' when the JSON box typed it, so that box is not rewritten under the cursor. */
-  function setText(text, { from = '', keep = true } = {}) {
+  function setText(text, { from = '', keep = true, keepDoc = false } = {}) {
     st.text = text;
     st.result = validateScenario(text, { manager: st.manager });
-    if (st.result.data) st.doc = st.result.data;
+    if (st.result.data && !(keepDoc && st.doc)) st.doc = st.result.data;
     if (keep) remember();
     renderPane();
     if (st.editorOpen) {
@@ -273,9 +254,9 @@ export function createScenarioWorkspace(deps) {
     deps.onScenarioChange?.(api());
   }
 
-  /** The forms changed `st.doc`: write it out. */
+  /** The forms changed `st.doc`: write it out. The object stays the one the forms hold. */
   function commit({ rerender = false } = {}) {
-    setText(scuPretty(st.doc), { from: rerender ? '' : 'form' });
+    setText(scuPretty(st.doc), { from: rerender ? '' : 'form', keepDoc: true });
   }
 
   function openText(text, meta = {}) {
@@ -285,6 +266,7 @@ export function createScenarioWorkspace(deps) {
     st.fileName = meta.fileName || '';
     st.doc = null;
     st.mode = null;
+    for (const fn of openHooks) fn();
     setText(text);
   }
 
@@ -460,10 +442,6 @@ export function createScenarioWorkspace(deps) {
         openEditor();
       } }, scuEl('b', {}, t.name), scuEl('span', {}, t.note)));
     }
-    if (deps.startGuided) {
-      body.prepend(scuEl('button', { type: 'button', className: 'scn-template accent', onclick: () => { deps.closeDialog(); deps.startGuided(); } },
-        scuEl('b', {}, 'Guided, step by step'), scuEl('span', {}, 'A few questions, then a finished scenario to adjust, in the studio.')));
-    }
     openDialog({ title: 'New scenario', body, wide: true, actions: [{ label: 'Cancel', ghost: true, run: () => {} }] });
   }
 
@@ -616,19 +594,10 @@ export function createScenarioWorkspace(deps) {
 
   // -- the editor -------------------------------------------------------------------
 
-  const SECTIONS = [
-    ['general', 'General'], ['modes', 'Modes & rules'], ['scopes', 'Teams, players & tags'], ['weapons', 'Weapons'],
-    ['bots', 'Bots'], ['counters', 'Counters'], ['triggers', 'Triggers'], ['json', 'JSON'],
-  ];
-  /** The sections in order, the studio's own slotted in after the one each names. */
+  const SECTIONS = [{ key: 'json', label: 'The file', order: 900, title: 'The file exactly as the Manager reads it' }];
+  /** The steps in their order: the builder's, the studio's, and the file last. */
   function allSections() {
-    const out = SECTIONS.map(([k, l]) => ({ key: k, label: l }));
-    for (const x of extras) {
-      if (x.studioOnly && !st.studio) continue;
-      const at = x.after === null ? -1 : out.findIndex((o) => o.key === x.after);
-      out.splice(at + 1, 0, x);
-    }
-    return out;
+    return [...SECTIONS, ...extras.filter((x) => !(x.studioOnly && !st.studio))].sort((a, b) => (a.order ?? 500) - (b.order ?? 500));
   }
 
   function openEditor() {
@@ -659,9 +628,12 @@ export function createScenarioWorkspace(deps) {
     const host = $('scn-ed-checks');
     if (!host) return;
     const r = st.result;
+    const n = r?.errors?.length || 0;
+    host.title = r?.ok ? (r.warnings.length ? r.warnings.map((e) => e.message).join('\n') : 'The Manager would accept the file as it is.')
+      : r?.errors.map((e) => `${e.path}: ${e.message}`).join('\n') || '';
     host.replaceChildren(r?.ok
-      ? scuEl('span', { className: 'ok' }, `✓ accepted${r.warnings.length ? ` · ${r.warnings.length} to watch` : ''}`)
-      : scuEl('span', { className: 'bad', title: r?.errors.map((e) => `${e.path}: ${e.message}`).join('\n') }, `✗ ${r?.errors[0]?.path ? `${r.errors[0].path}: ` : ''}${r?.errors[0]?.message || ''}`));
+      ? scuEl('span', { className: 'ok' }, `✓ Ready for the Manager${r.warnings.length ? ` · ${r.warnings.length} worth a look` : ''}`)
+      : scuEl('span', { className: 'bad' }, `✗ ${n} problem${n === 1 ? '' : 's'} to fix · see Review`));
   }
 
   function renderEditor() {
@@ -673,17 +645,19 @@ export function createScenarioWorkspace(deps) {
     if (!st.key) { renderStart(ed); return; }
     const list = allSections();
     if (!list.some((x) => x.key === st.section)) st.section = list[0].key;
+    const at = list.findIndex((x) => x.key === st.section);
+    const go = (k) => { st.section = k; renderEditor(); deps.onSection?.(k); };
     const nav = scuEl('nav', { className: 'scn-ed-nav' });
+    let n = 0;
     for (const x of list) {
-      nav.append(scuEl('button', { type: 'button', className: (x.key === st.section ? 'on' : '') + (x.accent ? ' accent' : ''), title: x.title || '', onclick: () => { st.section = x.key; renderEditor(); deps.onSection?.(x.key); } }, x.label));
+      const file = x.key === 'json';
+      nav.append(scuEl('button', { type: 'button', className: (x.key === st.section ? 'on' : '') + (x.accent ? ' accent' : '') + (file ? ' file' : ''), title: x.title || '', onclick: () => go(x.key) },
+        file ? '' : scuEl('i', {}, String(++n)), x.label));
     }
-    const managerSel = scuSelect(Object.entries(SCN_MANAGERS).map(([v, m]) => [v, m.label]), String(st.manager), setManager,
-      { title: 'Which Manager the file must load in. The earlier build refuses the themes, damage-box sounds, "during" and the new events and actions.' });
-    managerSel.className = 'scn-manager';
+    const review = list.some((x) => x.key === 'review') ? 'review' : 'json';
     const bar = scuEl('div', { className: 'scn-ed-bar' },
-      scuEl('b', {}, st.doc?.name || st.doc?.id || 'Scenario'),
-      scuEl('span', { id: 'scn-ed-checks', className: 'scn-ed-checks' }),
-      managerSel,
+      scuEl('b', {}, st.doc?.name || st.doc?.id || 'Untitled scenario'),
+      scuEl('button', { type: 'button', id: 'scn-ed-checks', className: 'scn-ed-checks', onclick: () => go(review) }),
       st.studio ? scuEl('span', { className: 'scn-ed-files' },
         scuEl('button', { type: 'button', className: 'btn ghost', onclick: saveFile, title: 'Download the .json for the Manager\'s Library → Scenarios → Add scenario' }, 'Save file'),
         scuEl('button', { type: 'button', className: 'btn ghost', onclick: openPublishDialog, title: 'Publish to mod.io, or update the entry it came from' }, st.modId ? 'Update on mod.io' : 'Publish…'),
@@ -698,12 +672,14 @@ export function createScenarioWorkspace(deps) {
     }
     const extra = extras.find((x) => x.key === st.section);
     if (extra) {
-      try { extra.render(body, api()); } catch (err) { body.append(scuEl('p', { className: 'hint bad' }, `This section could not be drawn: ${err.message}`)); console.error(err); }
-    } else {
-      ({
-        general: secGeneral, modes: secModes, scopes: secScopes, weapons: secWeapons, bots: secBots,
-        counters: secCounters, triggers: secTriggers, json: secJson,
-      }[st.section] || secJson)(body);
+      try { extra.render(body, api()); } catch (err) { body.append(scuEl('p', { className: 'hint bad' }, `This step could not be drawn: ${err.message}`)); console.error(err); }
+    } else secJson(body);
+    const prev = st.section === 'json' ? null : list[at - 1];
+    const next = list[at + 1]?.key === 'json' ? null : list[at + 1];
+    if (prev || next) {
+      body.append(scuEl('div', { className: 'scn-ed-foot' },
+        prev ? scuEl('button', { type: 'button', className: 'btn ghost', onclick: () => go(prev.key) }, `← ${prev.label}`) : scuEl('span', {}),
+        next ? scuEl('button', { type: 'button', className: 'btn', onclick: () => go(next.key) }, `${next.label} →`) : scuEl('span', {})));
     }
     body.scrollTop = keepScroll;
   }
@@ -712,23 +688,26 @@ export function createScenarioWorkspace(deps) {
   function renderStart(ed) {
     const body = scuEl('div', { className: 'scn-ed-body scroll scn-start', id: 'scn-ed-body' });
     ed.append(scuEl('div', { className: 'scn-ed-bar' }, scuEl('b', {}, 'Scenario & theme studio')), body);
-    body.append(scuEl('p', { className: 'hint' },
-      'A scenario changes how a match plays on the Spatial Ops Manager: rules and their locks, health, loadouts, scoring, rounds, waves, '
-      + '"when this happens, do that" triggers, and now themes, which restyle the effects and the guns. Write one here, see it on the right, '
-      + 'play it on this map, then save it for the Manager or publish it to mod.io.'));
-    const big = scuEl('div', { className: 'scn-templates' });
-    if (deps.startGuided) big.append(scuEl('button', { type: 'button', className: 'scn-template accent', onclick: () => deps.startGuided() },
-      scuEl('b', {}, 'Guided, step by step'), scuEl('span', {}, 'Answer a few questions (the goal, the modes, teams, the look, what should happen) and get a finished scenario to adjust.')));
-    for (const t of SCENARIO_TEMPLATES) {
-      big.append(scuEl('button', { type: 'button', className: 'scn-template', onclick: () => { openText(scuPretty(t.data)); } }, scuEl('b', {}, t.name), scuEl('span', {}, t.note)));
+    body.append(scuEl('h3', { className: 'sb-title' }, 'Make a scenario'),
+      scuEl('p', { className: 'sb-lead' }, 'A scenario changes how a match plays on the Spatial Ops Manager: the rules, the teams, scoring, '
+        + 'waves of bots, things that happen during the match, and how the effects and guns look. Build it here step by step, '
+        + 'try it on this map, then save it for the Manager or publish it.'));
+    const start = (data, section) => { openText(scuPretty(data)); st.section = section; renderEditor(); deps.onSection?.(section); };
+    const cards = scuEl('div', { className: 'sb-cards start' },
+      scuEl('button', { type: 'button', className: 'sb-card lead', onclick: () => start({ version: 1, id: 'my-scenario', name: 'My scenario' }, 'about') },
+        scuEl('b', {}, 'Start a new scenario'),
+        scuEl('span', {}, 'Step by step: name it, pick its modes, then the match, weapons, teams, bots, scoring and events. Skip any step; Review shows it all at the end.')));
+    if (deps.startRestyle) {
+      cards.append(scuEl('button', { type: 'button', className: 'sb-card', onclick: () => deps.startRestyle() },
+        scuEl('b', {}, 'Restyle the effects and guns'),
+        scuEl('span', {}, 'A scenario that only changes how things look, in any mode. Start from a ready-made theme and change its colours.')));
     }
-    body.append(scuEl('h4', {}, 'Start a scenario'), big,
-      scuEl('div', { className: 'scn-actions' },
-        scuEl('button', { className: 'btn ghost', type: 'button', onclick: () => $('scenariopick').click() }, 'Open a file…'),
-        scuEl('button', { className: 'btn ghost', type: 'button', onclick: () => openOnlineDialog() }, 'From mod.io (yours to update, or anyone\'s to copy)…')));
+    body.append(cards, scuEl('div', { className: 'sb-add' },
+      scuEl('button', { className: 'btn ghost', type: 'button', onclick: () => $('scenariopick').click() }, 'Open a file…'),
+      scuEl('button', { className: 'btn ghost', type: 'button', onclick: () => openOnlineDialog() }, 'From mod.io (yours to update, or anyone\'s to copy)…')));
     const kept = scuReadKept();
     if (kept.length) {
-      body.append(scuEl('h4', {}, 'Kept in this browser'));
+      body.append(scuEl('h4', {}, 'Carry on with one kept in this browser'));
       const list = scuEl('div', { className: 'scn-kept' });
       for (const e of kept) {
         const r = keptCheck(e.text);
@@ -741,43 +720,16 @@ export function createScenarioWorkspace(deps) {
       }
       body.append(list);
     }
+    const ex = scuEl('details', { className: 'sb-more' }, scuEl('summary', {}, `Or start from an example (${SCENARIO_TEMPLATES.length - 1})`));
+    const grid = scuEl('div', { className: 'scn-templates' });
+    for (const t of SCENARIO_TEMPLATES.filter((x) => x.id !== 'blank')) {
+      grid.append(scuEl('button', { type: 'button', className: 'scn-template', onclick: () => start(t.data, 'review') }, scuEl('b', {}, t.name), scuEl('span', {}, t.note)));
+    }
+    ex.append(scuEl('p', { className: 'sb-note small' }, 'Finished scenarios, most of them the Manager\'s guide\'s own examples. Each opens on its Review, so you can read what it does before changing it.'), grid);
+    body.append(ex);
   }
 
-  // Shared form pieces.
-  const field = (label, control, hint) => scuEl('label', { className: 'scn-f' }, scuEl('span', {}, label), control, hint ? scuEl('small', {}, hint) : '');
-  const textBox = (obj, key, { placeholder, max, list, rerender } = {}) => {
-    const i = scuEl('input', { type: 'text', value: obj[key] ?? '', placeholder, maxLength: max || 524288 });
-    if (list) i.setAttribute('list', list);
-    i.oninput = () => { scuPut(obj, key, i.value === '' ? undefined : i.value); commit({ rerender }); };
-    return i;
-  };
-  // `owner` is [parent, key] for an object that should exist only while it holds something.
-  const attach = (obj, owner) => {
-    if (!owner) return;
-    const [parent, pk] = owner;
-    if (Object.keys(obj).length) parent[pk] = obj; else delete parent[pk];
-  };
-  const numBox = (obj, key, { int = true, min, max, step, placeholder, owner } = {}) => {
-    const i = scuEl('input', { type: 'number', value: obj[key] ?? '', min, max, step: step ?? (int ? 1 : 'any'), placeholder });
-    i.oninput = () => { scuPut(obj, key, scuNum(i.value, int)); attach(obj, owner); commit(); };
-    return i;
-  };
-  const boolSel = (obj, key, { blank = '—', owner } = {}) => scuSelect([['true', 'yes'], ['false', 'no']], obj[key] === undefined ? '' : String(obj[key]),
-    (v) => { scuPut(obj, key, v === '' ? undefined : v === 'true'); attach(obj, owner); commit(); }, { blank });
-  const tick = (label, on, set, title) => {
-    const c = scuEl('input', { type: 'checkbox', checked: !!on });
-    c.onchange = () => set(c.checked);
-    return scuEl('label', { className: 'flagopt', title }, c, label);
-  };
-  const jsonBox = (get, set, { rows = 8, hint } = {}) => {
-    const t = scuEl('textarea', { className: 'scn-json', rows, spellcheck: false, value: get() === undefined ? '' : JSON.stringify(get(), null, 2) });
-    const msg = scuEl('small', { className: 'hint' }, hint || '');
-    t.oninput = () => {
-      if (!t.value.trim()) { set(undefined); t.classList.remove('bad'); commit(); return; }
-      try { set(JSON.parse(t.value)); t.classList.remove('bad'); msg.textContent = hint || ''; commit(); } catch (e) { t.classList.add('bad'); msg.textContent = `Not JSON yet: ${e.message}`; }
-    };
-    return scuEl('div', {}, t, msg);
-  };
+  // What the studio's own pages (damage boxes, the play test) build with.
   const removeBtn = (onclick, title = 'Remove') => scuEl('button', { type: 'button', className: 'scn-x', title, onclick }, '×');
   const addBtn = (label, onclick) => scuEl('button', { type: 'button', className: 'btn ghost scn-add', onclick }, label);
   const datalist = (id, values) => {
@@ -785,536 +737,12 @@ export function createScenarioWorkspace(deps) {
     for (const v of values) dl.append(scuEl('option', { value: v }));
     return dl;
   };
-  const sections = () => (scuIsObj(st.doc.modes) ? Object.keys(st.doc.modes).filter((m) => SCN_MODE_IDS.includes(m)) : []);
-  const sectionFor = (m) => { st.doc.modes ||= {}; st.doc.modes[m] ||= {}; return st.doc.modes[m]; };
-
-  function secGeneral(body) {
-    const d = st.doc;
-    body.append(scuEl('h3', {}, 'General'),
-      field('Id', textBox(d, 'id', { placeholder: 'big-boss' }), 'The Manager shows the name, else this, else the file name.'),
-      field('Name', textBox(d, 'name', { rerender: false }), 'What the Manager\'s library lists.'),
-      field('Author', textBox(d, 'author')),
-      field('Description', textBox(d, 'description'), 'For people and tools; the game shows none of it. Used as the mod.io description.'),
-      field('Title', textBox(d, 'title', { max: 32 }), 'What players see in place of the mode\'s name on the score table and results. 1 to 32 characters, or empty for the mode\'s name.'),
-      scuEl('p', { className: 'hint' }, 'Version is always 1, which is what 1.7 reads.'));
-  }
-
-  function secModes(body) {
-    body.append(scuEl('h3', {}, 'Modes & rules'),
-      scuEl('p', { className: 'hint' }, 'One section per mode the scenario is for. Every section is checked, even ones not being played. A scenario with none runs its triggers in any mode.'));
-    const row = scuEl('div', { className: 'scn-modes' });
-    for (const m of SCN_MODES) {
-      const on = sections().includes(m.id);
-      row.append(tick(m.name, on, (v) => {
-        if (v) sectionFor(m.id);
-        else if (st.doc.modes) { delete st.doc.modes[m.id]; if (!Object.keys(st.doc.modes).length) delete st.doc.modes; }
-        st.mode = v ? m.id : null;
-        commit({ rerender: true });
-      }));
-    }
-    body.append(row);
-    const list = sections();
-    if (!list.length) return;
-    if (!list.includes(st.mode)) st.mode = list[0];
-    const tabs = scuEl('div', { className: 'seg' });
-    for (const m of list) tabs.append(scuEl('button', { type: 'button', className: 'btn' + (m === st.mode ? '' : ' ghost'), onclick: () => { st.mode = m; renderEditor(); } }, SCU_MODE_NAME[m]));
-    body.append(tabs);
-    const sec = sectionFor(st.mode);
-    const mode = st.mode;
-
-    // Rules.
-    body.append(scuEl('h4', {}, 'Rules'), scuEl('p', { className: 'hint' }, 'Tick a rule to set it; unticked keeps the lobby\'s value. Lock greys it out in the host\'s lobby.'));
-    const table = scuEl('div', { className: 'scn-rules' });
-    for (const r of scnRulesFor(mode)) {
-      const set = scuIsObj(sec.rules) && r.id in sec.rules;
-      const locked = Array.isArray(sec.locked) && sec.locked.includes(r.id);
-      const setTick = scuEl('input', { type: 'checkbox', checked: set, title: 'Set this rule' });
-      let control;
-      const write = (v) => { sec.rules[r.id] = v; commit(); };
-      if (r.type === 'int') {
-        control = scuEl('input', { type: 'number', min: r.min, max: r.max, step: 1, value: set ? sec.rules[r.id] : r.def, disabled: !set });
-        control.oninput = () => { const n = scuNum(control.value, true); if (n !== undefined) write(n); };
-      } else if (r.type === 'bool') {
-        control = scuSelect([['true', 'on'], ['false', 'off']], String(set ? sec.rules[r.id] : r.def), (v) => write(v === 'true'));
-        control.disabled = !set;
-      } else if (r.type === 'enum') {
-        control = scuSelect(r.options, set ? sec.rules[r.id] : r.def, write);
-        control.disabled = !set;
-      } else {
-        const cur = new Set(set && Array.isArray(sec.rules[r.id]) ? sec.rules[r.id] : r.def);
-        control = scuEl('span', { className: 'scn-flags' });
-        for (const o of r.options) {
-          const c = scuEl('input', { type: 'checkbox', checked: cur.has(o), disabled: !set });
-          c.onchange = () => { if (c.checked) cur.add(o); else cur.delete(o); write(r.options.filter((x) => cur.has(x))); };
-          control.append(scuEl('label', {}, c, o));
-        }
-      }
-      setTick.onchange = () => {
-        sec.rules ||= {};
-        if (setTick.checked) sec.rules[r.id] = r.type === 'flags' ? [...r.def] : r.def;
-        else {
-          delete sec.rules[r.id];
-          if (Array.isArray(sec.locked)) { sec.locked = sec.locked.filter((x) => x !== r.id); if (!sec.locked.length) delete sec.locked; }
-        }
-        if (!Object.keys(sec.rules).length) delete sec.rules;
-        commit({ rerender: true });
-      };
-      const lock = scuEl('input', { type: 'checkbox', checked: locked, disabled: !set, title: 'Lock: the host cannot change it' });
-      lock.onchange = () => {
-        sec.locked = (sec.locked || []).filter((x) => x !== r.id);
-        if (lock.checked) sec.locked.push(r.id);
-        if (!sec.locked.length) delete sec.locked;
-        commit();
-      };
-      table.append(scuEl('label', { className: 'scn-rule' + (set ? ' set' : '') }, setTick, scuEl('span', { title: r.note || '' }, `${r.id}${r.unit ? ` (${r.unit})` : ''}`), control,
-        scuEl('span', { className: 'scn-lock', title: 'Lock' }, lock, '🔒')));
-    }
-    body.append(table);
-
-    // Scoring.
-    body.append(scuEl('h4', {}, 'Scoring'));
-    const scoringMode = !sec.scoring ? 'mode' : sec.scoring.overrideScoring ? 'own' : 'dials';
-    body.append(field('Scoring', scuSelect([['mode', 'The mode\'s own'], ['dials', 'Retuned'], ['own', 'The scenario owns it (addScore / addTeamScore)']], scoringMode, (v) => {
-      if (v === 'mode') delete sec.scoring;
-      else if (v === 'own') sec.scoring = { overrideScoring: true };
-      else sec.scoring = { kill: 100 };
-      commit({ rerender: true });
-    })));
-    if (scoringMode === 'dials') {
-      const sc = sec.scoring;
-      body.append(field('Kill', scuEl('span', {}, jsonBox(() => sc.kill, (v) => scuPut(sc, 'kill', v), { rows: 2, hint: 'A whole number, or a table by bot type such as {"default": 50, "Helicopter": 400}.' }))),
-        field('Death', numBox(sc, 'death', { min: -1000000, max: 1000000 }), 'Points to the dying player and their team; may be negative.'));
-      if (mode === 'Survival') body.append(field('Wave cleared', numBox(sc, 'wave', { min: 0, max: 1000000 })));
-    }
-
-    // Rounds and the end.
-    if (SCN_TEAM_MODES.includes(mode)) {
-      body.append(scuEl('h4', {}, 'Rounds'));
-      body.append(tick('Play in rounds', !!sec.rounds, (v) => { if (v) sec.rounds = { count: 3 }; else delete sec.rounds; commit({ rerender: true }); },
-        'A rounds block: the Manager books each round and ranks the teams over them.'));
-      if (sec.rounds) {
-        body.append(field('Rounds', numBox(sec.rounds, 'count', { min: 1, max: 20 }), 'Empty when a trigger ends each round with endRound. With no endRound, the clock is split into this many equal rounds.'));
-        const stand = scuEl('div', { className: 'scn-flags' });
-        for (const m of SCN_STANDINGS) {
-          const cur = Array.isArray(sec.rounds.standing) ? sec.rounds.standing : [];
-          const c = scuEl('input', { type: 'checkbox', checked: cur.includes(m) });
-          c.onchange = () => {
-            const next = (Array.isArray(sec.rounds.standing) ? sec.rounds.standing : []).filter((x) => x !== m);
-            if (c.checked) next.push(m);
-            scuPut(sec.rounds, 'standing', next.length ? next : undefined);
-            commit({ rerender: true });
-          };
-          stand.append(scuEl('label', {}, c, m));
-        }
-        body.append(field('Ranked by', stand, `In the order ticked: ${(sec.rounds.standing || ['roundsWon', 'totalScore']).join(', then ')}.`));
-      }
-    }
-    body.append(scuEl('h4', {}, 'How the match ends'));
-    body.append(tick('The scenario ends the match (overrideMatchEnd)', sec.overrideMatchEnd === true, (v) => { scuPut(sec, 'overrideMatchEnd', v ? true : undefined); commit(); },
-      'Turns off the clock, the score target, wipe-outs and Survival lives as endings. Only an endMatch action ends it.'));
-    if (mode !== 'FreeForAll') {
-      body.append(field('Win conditions', jsonBox(() => sec.winConditions, (v) => scuPut(sec, 'winConditions', v), { rows: 4,
-        hint: 'Who wins, read when the match ends: {"condition":"teamScore","team":"self","compare":">=","value":3000}, or {"all":[…]} / {"any":[…]}.' })));
-      if (sec.winConditions !== undefined) body.append(tick('If nobody meets them, the mode picks the winner (fallbackToModeWinner)', sec.fallbackToModeWinner === true, (v) => { scuPut(sec, 'fallbackToModeWinner', v ? true : undefined); commit(); }));
-    }
-    if (mode === 'Survival') {
-      body.append(scuEl('h4', {}, 'Waves'), field('Waves block', jsonBox(() => sec.waves, (v) => scuPut(sec, 'waves', v), { rows: 12,
-        hint: 'base, scaler, numbered waves (§3.4 of the guide). Empty keeps the game\'s own waves. The check above says what the Manager would refuse.' })));
-    }
-  }
-
-  function secScopes(body) {
-    body.append(scuEl('h3', {}, 'Teams, players & tags'),
-      scuEl('p', { className: 'hint' }, 'Values for a team, a player slot, or a scenario tag the Manager operator hands out. Holsters need WeaponSource to include Holsters in that mode\'s rules.'));
-    const list = sections();
-    if (!list.length) { body.append(scuEl('p', {}, 'Add a mode first (Modes & rules).')); return; }
-    if (!list.includes(st.mode)) st.mode = list[0];
-    const tabs = scuEl('div', { className: 'seg' });
-    for (const m of list) tabs.append(scuEl('button', { type: 'button', className: 'btn' + (m === st.mode ? '' : ' ghost'), onclick: () => { st.mode = m; renderEditor(); } }, SCU_MODE_NAME[m]));
-    body.append(tabs);
-    const sec = sectionFor(st.mode);
-    const mode = st.mode;
-    const scopes = Array.isArray(sec.scopes) ? sec.scopes : [];
-    const tidy = () => { if (!scopes.length) delete sec.scopes; else sec.scopes = scopes; };
-    scopes.forEach((s, i) => {
-      if (!scuIsObj(s)) return;
-      const card = scuEl('div', { className: 'scn-item' });
-      const title = s.scopeType === 'team' ? `Team ${s.id} (${s.id === 1 ? 'Blue' : 'Orange'})` : s.scopeType === 'player' ? `Player slot ${s.id}` : `Tag "${s.id}"`;
-      card.append(scuEl('div', { className: 'scn-item-head' }, scuEl('b', {}, title), removeBtn(() => { scopes.splice(i, 1); tidy(); commit({ rerender: true }); })));
-      if (s.scopeType === 'scenarioTag') {
-        card.append(field('Tag id', textBox(s, 'id', { placeholder: 'medic' }), 'Letters, digits, _ and -. Triggers name it in scenarioTag.'));
-      }
-      if (s.scopeType !== 'team') {
-        card.append(field('Label', textBox(s, 'label', { max: 32 }), 'What the Manager\'s tag button shows.'),
-          tick('Required: the match cannot start until someone holds it', s.required === true, (v) => { scuPut(s, 'required', v ? true : undefined); commit(); }));
-      }
-      if (s.scopeType === 'scenarioTag') {
-        card.append(field('Max players', numBox(s, 'maxPlayers', { min: 1 }), 'Empty for no limit; per team when the tag has a copy per team.'));
-        if (SCN_TEAM_MODES.includes(mode)) card.append(field('Team', scuSelect([[1, 'Team 1 only'], [2, 'Team 2 only']], s.team, (v) => { scuPut(s, 'team', v ? Number(v) : undefined); commit(); }, { blank: 'A copy for each team' })));
-      }
-      if (s.scopeType !== 'scenarioTag') {
-        card.append(field('Name', textBox(s, 'name', { max: 32 }), s.scopeType === 'team' ? 'Renames the team for the session.' : 'Renames whoever holds the slot.'));
-        if (s.scopeType === 'player' && s.name) card.append(tick('Rename again at match start', s.applyNameAtMatchStart !== false, (v) => { scuPut(s, 'applyNameAtMatchStart', v ? undefined : false); commit(); }));
-      }
-      const stats = scuEl('div', { className: 'scn-grid3' });
-      const so = scuIsObj(s.stats) ? s.stats : {};
-      for (const [k, spec] of Object.entries(SCN_STATS)) {
-        stats.append(field(k, spec.type === 'bool' ? boolSel(so, k, { owner: [s, 'stats'] })
-          : numBox(so, k, { int: false, min: 0.01, step: 0.1, placeholder: String(spec.def), owner: [s, 'stats'] })));
-      }
-      card.append(scuEl('h5', {}, 'Stats'), stats);
-      const ho = scuIsObj(s.holsters) ? s.holsters : {};
-      const hol = scuEl('div', { className: 'scn-grid3' });
-      for (const [slot, allowed] of Object.entries(SCN_HOLSTER_SLOTS)) {
-        hol.append(field(slot, scuSelect([...allowed, 'None'], ho[slot], (v) => {
-          scuPut(ho, slot, v || undefined);
-          attach(ho, [s, 'holsters']);
-          commit();
-        }, { blank: 'default' })));
-      }
-      card.append(scuEl('h5', {}, 'Starting holsters'), hol);
-      if (s.scopeType === 'team') {
-        card.append(field('Scaler', jsonBox(() => s.scaler, (v) => scuPut(s, 'scaler', v), { rows: 3,
-          hint: 'Scale health or damage by players at match start: [{"count":"opposingTeam","parameter":"healthMultiplier","operation":"additive","value":1.5}].' })));
-      }
-      body.append(card);
-    });
-    const used = new Set(scopes.filter(scuIsObj).map((s) => `${s.scopeType}:${s.id}`));
-    const adds = scuEl('div', { className: 'scn-actions' });
-    if (SCN_TEAM_MODES.includes(mode) || mode === 'Survival') {
-      for (const t of (mode === 'Survival' ? [1] : [1, 2])) {
-        if (!used.has(`team:${t}`)) adds.append(addBtn(`+ Team ${t}`, () => { scopes.push({ scopeType: 'team', id: t }); tidy(); commit({ rerender: true }); }));
-      }
-    }
-    adds.append(addBtn('+ Player slot', () => {
-      let n = 1;
-      while (used.has(`player:${n}`) && n < 16) n++;
-      scopes.push({ scopeType: 'player', id: n, label: `Player ${n}` });
-      tidy();
-      commit({ rerender: true });
-    }));
-    adds.append(addBtn('+ Scenario tag', () => {
-      let n = 1;
-      while (used.has(`scenarioTag:tag${n}`)) n++;
-      scopes.push({ scopeType: 'scenarioTag', id: `tag${n}`, label: `Tag ${n}` });
-      tidy();
-      commit({ rerender: true });
-    }));
-    body.append(adds);
-  }
-
-  function blockEditor(body, key, settingsUi) {
-    const blocks = Array.isArray(st.doc[key]) ? st.doc[key] : [];
-    const tidy = () => { if (blocks.length) st.doc[key] = blocks; else delete st.doc[key]; };
-    const secs = sections();
-    blocks.forEach((b, i) => {
-      if (!scuIsObj(b)) return;
-      const card = scuEl('div', { className: 'scn-item' });
-      card.append(scuEl('div', { className: 'scn-item-head' }, scuEl('b', {}, `Block ${i + 1}`), removeBtn(() => { blocks.splice(i, 1); tidy(); commit({ rerender: true }); })));
-      const modes = scuEl('div', { className: 'scn-flags' });
-      for (const m of SCN_MODE_IDS) {
-        const c = scuEl('input', { type: 'checkbox', checked: Array.isArray(b.modes) && b.modes.includes(m) });
-        c.onchange = () => {
-          b.modes = (Array.isArray(b.modes) ? b.modes : []).filter((x) => x !== m);
-          if (c.checked) { b.modes.push(m); if (!secs.includes(m)) sectionFor(m); }
-          commit({ rerender: true });
-        };
-        modes.append(scuEl('label', {}, c, SCU_MODE_NAME[m]));
-      }
-      card.append(field('Modes', modes, 'Each mode may be in one block; ticking one adds its section if it has none.'));
-      b.settings ||= {};
-      settingsUi(card, b.settings, b);
-      body.append(card);
-    });
-    body.append(addBtn('+ Block', () => { blocks.push({ modes: secs.length ? [secs[0]] : [], settings: {} }); tidy(); commit({ rerender: true }); }));
-  }
-
-  function secWeapons(body) {
-    body.append(scuEl('h3', {}, 'Weapons'),
-      scuEl('p', { className: 'hint' }, 'Values every player\'s weapons use in the modes a block lists. Empty keeps the normal value, shown faded.'));
-    blockEditor(body, 'weapons', (card, settings) => {
-      for (const [w, takes] of Object.entries(SCN_WEAPON_SETTINGS)) {
-        const row = scuEl('div', { className: 'scn-wrow' }, scuEl('b', {}, w));
-        const cur = settings[w] || {};
-        for (const [k, spec] of Object.entries(takes)) {
-          const holder = { ...cur };
-          let ctl;
-          const write = (v) => {
-            const next = { ...(settings[w] || {}) };
-            scuPut(next, k, v);
-            if (Object.keys(next).length) settings[w] = next; else delete settings[w];
-            commit();
-          };
-          if (spec.type === 'bool') ctl = scuSelect([['true', 'yes'], ['false', 'no']], holder[k] === undefined ? '' : String(holder[k]), (v) => write(v === '' ? undefined : v === 'true'), { blank: '—' });
-          else {
-            ctl = scuEl('input', { type: 'number', min: spec.min, max: spec.max, step: spec.type === 'int' ? 1 : 'any', value: holder[k] ?? '', placeholder: String(SCN_WEAPON_NORMAL[w]?.[k] ?? '') });
-            ctl.oninput = () => write(scuNum(ctl.value, spec.type === 'int'));
-          }
-          row.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, k), ctl));
-        }
-        card.append(row);
-      }
-    });
-  }
-
-  function secBots(body) {
-    body.append(scuEl('h3', {}, 'Bots'),
-      scuEl('p', { className: 'hint' }, 'Multipliers, 0.1 to 10, for every bot in the modes a block lists: lobby bots, spawned NPCs and Survival waves. Free For All takes only "all".'));
-    blockEditor(body, 'bots', (card, settings) => {
-      for (const g of SCN_BOT_GROUPS) {
-        const row = scuEl('div', { className: 'scn-wrow' }, scuEl('b', {}, g));
-        for (const k of SCN_BOT_PARAMS) {
-          const ctl = scuEl('input', { type: 'number', min: 0.1, max: 10, step: 0.1, value: settings[g]?.[k] ?? '', placeholder: '1' });
-          ctl.oninput = () => {
-            const next = { ...(settings[g] || {}) };
-            scuPut(next, k, scuNum(ctl.value, false));
-            if (Object.keys(next).length) settings[g] = next; else delete settings[g];
-            commit();
-          };
-          row.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, k.replace('Multiplier', '')), ctl));
-        }
-        card.append(row);
-      }
-    });
-  }
-
-  // Roles a select offers for an event.
-  const rolesFor = (ev) => [...(SCN_EVENTS[ev]?.roles || []), ...SCU_SLOTS];
-
-  function conditionRow(c, ev, onRemove) {
-    const spec = SCN_CONDITIONS[c.condition];
-    const valid = Object.entries(SCN_CONDITIONS).filter(([, s]) => s.kind !== 'event' || !ev || s.events.includes(ev)).map(([k]) => k);
-    const row = scuEl('div', { className: 'scn-cond' });
-    const per = c.condition === 'counter' ? (st.doc.counters?.[c.name]?.per || 'character') : null;
-    const personal = spec && spec.kind !== 'event' && per !== 'match';
-    row.append(scuSelect(valid, c.condition, (v) => { c.condition = v; delete c.value; delete c.other; delete c.role; delete c.team; delete c.name; commit({ rerender: true }); }, { blank: 'condition…' }));
-    if (c.condition === 'counter') {
-      row.append(scuSelect(Object.keys(scuIsObj(st.doc.counters) ? st.doc.counters : {}), c.name, (v) => {
-        scuPut(c, 'name', v || undefined);
-        const p = st.doc.counters?.[v]?.per || 'character';
-        if (p === 'match') { delete c.role; delete c.team; delete c.other; }
-        if (p !== 'team') delete c.team;
-        commit({ rerender: true });
-      }, { blank: 'counter…' }));
-    }
-    if (personal) {
-      row.append(scuSelect(rolesFor(ev), c.role, (v) => { scuPut(c, 'role', v || undefined); commit(); }, { blank: (SCN_EVENTS[ev]?.roles.length === 1 ? `(${SCN_EVENTS[ev].roles[0]})` : 'role'), title: 'Whose value' }));
-    }
-    if (spec && (spec.kind === 'team' || per === 'team')) {
-      row.append(scuSelect([[1, 'team 1'], [2, 'team 2']], c.team, (v) => { scuPut(c, 'team', v ? Number(v) : undefined); commit(); }, { blank: 'their team', title: 'A fixed team instead of the person\'s' }));
-    }
-    const words = spec?.type === 'word' || spec?.type === 'bool';
-    row.append(scuSelect(words ? ['==', '!='] : SCN_COMPARES, c.compare ?? '==', (v) => { scuPut(c, 'compare', v === '==' ? undefined : v); commit(); }));
-    const useOther = c.other !== undefined;
-    if (personal) {
-      row.append(scuSelect([['value', 'value'], ['other', 'another person']], useOther ? 'other' : 'value', (v) => {
-        if (v === 'other') { delete c.value; c.other = (SCN_EVENTS[ev]?.roles || ['player1'])[0] || 'player1'; } else delete c.other;
-        commit({ rerender: true });
-      }));
-    }
-    if (useOther) row.append(scuSelect(rolesFor(ev), c.other, (v) => { c.other = v; commit(); }));
-    else if (spec) {
-      let ctl;
-      const write = (v) => { scuPut(c, 'value', v); commit(); };
-      if (spec.type === 'bool') ctl = scuSelect([['true', 'true'], ['false', 'false']], c.value === undefined ? '' : String(c.value), (v) => write(v === '' ? undefined : v === 'true'), { blank: '…' });
-      else if (c.condition === 'playState' || c.condition === 'previousPlayState') ctl = scuSelect(SCN_PLAY_STATES, c.value, (v) => write(v || undefined), { blank: '…' });
-      else if (c.condition === 'weapon') ctl = scuSelect(SCU_WEAPON_WORDS, c.value, (v) => write(v || undefined), { blank: '…' });
-      else if (c.condition === 'botType') ctl = scuSelect([['', '(a human)'], ...SCN_ARENA_BOTS.map((b) => [b, b])], c.value ?? '', (v) => write(v), { title: 'Empty is a human' });
-      else if (c.condition === 'scenarioTag') {
-        ctl = scuEl('input', { type: 'text', value: c.value ?? '', placeholder: 'tag id, or empty for none' });
-        ctl.setAttribute('list', 'scn-dl-tags');
-        ctl.oninput = () => { c.value = ctl.value; commit(); };
-      } else if (spec.type === 'int') {
-        ctl = scuEl('input', { type: 'number', step: 1, min: spec.min, max: spec.max, value: c.value ?? '' });
-        ctl.oninput = () => write(scuNum(ctl.value, true));
-      } else {
-        ctl = scuEl('input', { type: 'text', value: c.value ?? '' });
-        ctl.oninput = () => write(ctl.value);
-      }
-      row.append(ctl);
-    }
-    row.append(removeBtn(onRemove));
-    return row;
-  }
-
-  function paramControl(a, k, ps) {
-    const write = (v) => { scuPut(a, k, v); commit(); };
-    if (ps.type === 'bool') return scuSelect([['true', 'yes'], ['false', 'no']], a[k] === undefined ? '' : String(a[k]), (v) => write(v === '' ? undefined : v === 'true'), { blank: ps.def === undefined ? '…' : `(${ps.def ? 'yes' : 'no'})` });
-    if (ps.options) return scuSelect(ps.options, a[k], (v) => write(v === '' ? undefined : typeof ps.options[0] === 'number' ? Number(v) : v), { blank: ps.def === undefined ? '…' : `(${ps.def})` });
-    if (k === 'label') { const i = scuEl('input', { type: 'text', value: a[k] ?? '', placeholder: 'map label' }); i.setAttribute('list', 'scn-dl-labels'); i.oninput = () => write(i.value || undefined); return i; }
-    if (k === 'position') return scuSelect(['modeDefault', 'random', 'label', 'attacker', 'victim', 'player', ...SCU_SLOTS], a[k], (v) => write(v || undefined), { blank: '(modeDefault)' });
-    if (k === 'viewer' || k === 'viewerTeamOf') return scuSelect([...(k === 'viewer' ? ['everyone'] : []), 'attacker', 'victim', 'player', ...SCU_SLOTS], a[k], (v) => write(v || undefined), { blank: '…' });
-    if (k === 'counter' || (k === 'name' && (a.action === 'addCounter' || a.action === 'resetCounter'))) {
-      return scuSelect(Object.keys(scuIsObj(st.doc.counters) ? st.doc.counters : {}), a[k], (v) => write(v || undefined), { blank: '…' });
-    }
-    if (ps.type === 'points') {
-      const i = scuEl('input', { type: 'text', value: a[k] === undefined ? '' : typeof a[k] === 'number' ? String(a[k]) : JSON.stringify(a[k]), placeholder: '100, or {"default":50,"Helicopter":400}' });
-      i.oninput = () => {
-        const s = i.value.trim();
-        if (!s) return write(undefined);
-        if (/^-?\d+$/.test(s)) return write(Number(s));
-        try { write(JSON.parse(s)); i.classList.remove('bad'); } catch { i.classList.add('bad'); }
-      };
-      return i;
-    }
-    if (ps.type === 'int' || ps.type === 'number') {
-      const i = scuEl('input', { type: 'number', step: ps.type === 'int' ? 1 : 'any', min: ps.min, max: ps.max, value: a[k] ?? '', placeholder: ps.def === undefined ? '' : String(ps.def) });
-      i.oninput = () => write(scuNum(i.value, ps.type === 'int'));
-      return i;
-    }
-    const i = scuEl('input', { type: 'text', value: a[k] ?? '', maxLength: ps.maxLen || 524288, placeholder: k === 'color' ? '#RRGGBB or default' : '' });
-    i.oninput = () => write(i.value === '' ? undefined : i.value);
-    return i;
-  }
-
-  function actionRow(a, ev, onRemove, onMove) {
-    const spec = SCN_ACTIONS[a.action];
-    const card = scuEl('div', { className: 'scn-act' });
-    const head = scuEl('div', { className: 'scn-act-head' },
-      scuSelect(SCN_ACTION_NAMES, a.action, (v) => {
-        for (const k of Object.keys(a)) delete a[k];
-        a.action = v;
-        for (const [pk, ps] of Object.entries(SCN_ACTIONS[v]?.params || {})) if (ps.req && ps.options) a[pk] = ps.options[0];
-        commit({ rerender: true });
-      }, { blank: 'action…' }),
-      scuEl('span', { className: 'scn-move' },
-        scuEl('button', { type: 'button', title: 'Move up', onclick: () => onMove(-1) }, '↑'),
-        scuEl('button', { type: 'button', title: 'Move down', onclick: () => onMove(1) }, '↓')),
-      removeBtn(onRemove));
-    card.append(head);
-    if (!spec) return card;
-    const grid = scuEl('div', { className: 'scn-params' });
-    if (spec.who !== 'none') {
-      const roles = SCN_EVENTS[ev]?.roles || [];
-      if (!['addTeamScore', 'endRound'].includes(a.action)) {
-        grid.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'target'),
-          scuSelect(['everyone', 'npcs', ...roles, ...SCU_SLOTS], a.target, (v) => { scuPut(a, 'target', v || undefined); commit(); }, { blank: '—' })));
-      }
-      grid.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'team'),
-        scuSelect([1, 2], a.team, (v) => { scuPut(a, 'team', v ? Number(v) : undefined); commit(); }, { blank: '—' })));
-      grid.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'teamOf'),
-        scuSelect([...roles, ...SCU_SLOTS], a.teamOf, (v) => { scuPut(a, 'teamOf', v || undefined); commit(); }, { blank: '—' })));
-      if (SCN_TEAM_MODES.some((m) => sections().includes(m)) || !sections().length) {
-        grid.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'teamBy'),
-          scuSelect([['alive', 'more alive']], a.teamBy, (v) => { scuPut(a, 'teamBy', v || undefined); commit(); }, { blank: '—' })));
-      }
-      if (!['addTeamScore', 'endRound', 'setXRay'].includes(a.action)) {
-        const tag = scuEl('input', { type: 'text', value: a.scenarioTag ?? '', placeholder: 'tag id' });
-        tag.setAttribute('list', 'scn-dl-tags');
-        tag.oninput = () => { scuPut(a, 'scenarioTag', tag.value || undefined); commit(); };
-        grid.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'scenarioTag'), tag));
-      }
-    }
-    for (const [k, ps] of Object.entries(spec.params)) {
-      if (spec.who !== 'none' && k === 'team') continue;
-      if (ps.persistentOnly && a.where !== 'persistent') continue;
-      grid.append(scuEl('label', { className: 'scn-f inline' + (ps.req ? ' req' : '') }, scuEl('span', {}, k), paramControl(a, k, ps)));
-    }
-    card.append(grid);
-    return card;
-  }
-
-  function secTriggers(body) {
-    body.append(scuEl('h3', {}, 'Triggers'),
-      scuEl('p', { className: 'hint' }, 'On this event, if these conditions all hold, run these actions, in order. Roles are the people the event supplies; player1, player2 … are slots and work on any event.'));
-    body.append(datalist('scn-dl-labels', [...labelsOnMap().keys()].sort()), datalist('scn-dl-tags', [...scenarioDeclaredTags(st.doc)]));
-    const triggers = Array.isArray(st.doc.triggers) ? st.doc.triggers : [];
-    const tidy = () => { if (triggers.length) st.doc.triggers = triggers; else delete st.doc.triggers; };
-    triggers.forEach((t, i) => {
-      if (!scuIsObj(t)) return;
-      const card = scuEl('div', { className: 'scn-item' });
-      const ev = t.onEvent;
-      card.append(scuEl('div', { className: 'scn-item-head' },
-        scuEl('b', {}, `When`), scuSelect(SCN_EVENT_NAMES, ev, (v) => { t.onEvent = v; if (v !== 'MarkerRead') delete t.interval; else t.interval ??= 3; commit({ rerender: true }); }, { blank: 'event…' }),
-        scuEl('small', { className: 'hint' }, SCN_EVENTS[ev] ? (SCN_EVENTS[ev].roles.length ? `supplies ${SCN_EVENTS[ev].roles.join(', ')}` : 'no people') : ''),
-        scuEl('span', { className: 'scn-move' },
-          scuEl('button', { type: 'button', title: 'Move up', onclick: () => { if (i > 0) { [triggers[i - 1], triggers[i]] = [triggers[i], triggers[i - 1]]; commit({ rerender: true }); } } }, '↑'),
-          scuEl('button', { type: 'button', title: 'Move down', onclick: () => { if (i < triggers.length - 1) { [triggers[i + 1], triggers[i]] = [triggers[i], triggers[i + 1]]; commit({ rerender: true }); } } }, '↓'),
-          scuEl('button', { type: 'button', title: 'Duplicate', onclick: () => { triggers.splice(i + 1, 0, JSON.parse(JSON.stringify(t))); commit({ rerender: true }); } }, '⧉')),
-        removeBtn(() => { triggers.splice(i, 1); tidy(); commit({ rerender: true }); })));
-      card.append(scuEl('p', { className: 'scn-says' }, sceDescribeTrigger(t)));
-      if (SCN_EVENTS[ev]?.warn) card.append(scuEl('p', { className: 'hint bad' }, `${ev} ${SCN_EVENTS[ev].warn}`));
-      const opts = scuEl('div', { className: 'scn-params' },
-        scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'maxRuns'), numBox(t, 'maxRuns', { min: 0, placeholder: '0 = any' })),
-        scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'delay (s)'), numBox(t, 'delay', { min: 0, placeholder: '0' })));
-      if (st.manager >= SCN_MANAGER_LATEST && SCN_EVENTS[ev]) {
-        const e = SCN_EVENTS[ev];
-        const can = SCN_DURING.filter((d) => !(e.matchOnly && d !== 'match') && !(e.noMatch && d === 'match'));
-        const dur = scuSelect(can.map((d) => [d, d === 'match' ? 'in the match' : d === 'lobby' ? 'in the lobby' : 'any time']), t.during,
-          (v) => { scuPut(t, 'during', v || undefined); commit({ rerender: true }); },
-          { blank: `(${e.during === 'match' ? 'in the match' : e.during === 'lobby' ? 'in the lobby' : 'any time'}: the event's own)`,
-            title: 'When the trigger may run. Left out, the event\'s own default. Counters, run counts and delayed triggers start clean when the match starts.' });
-        opts.append(scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'during'), dur));
-      }
-      if (ev === 'MarkerRead') opts.append(scuEl('label', { className: 'scn-f inline req' }, scuEl('span', {}, 'interval (s)'), numBox(t, 'interval', { min: 1 })));
-      card.append(opts);
-      const conds = Array.isArray(t.conditions) ? t.conditions : [];
-      card.append(scuEl('h5', {}, 'If'));
-      conds.forEach((c, ci) => { if (scuIsObj(c)) card.append(conditionRow(c, ev, () => { conds.splice(ci, 1); if (!conds.length) delete t.conditions; commit({ rerender: true }); })); });
-      card.append(addBtn('+ Condition', () => { conds.push({ condition: 'isAlive', value: true }); t.conditions = conds; commit({ rerender: true }); }));
-      const acts = Array.isArray(t.actions) ? t.actions : (t.actions = []);
-      card.append(scuEl('h5', {}, 'Then'));
-      acts.forEach((a, ai) => {
-        if (!scuIsObj(a)) return;
-        card.append(actionRow(a, ev, () => { acts.splice(ai, 1); commit({ rerender: true }); }, (dir) => {
-          const j = ai + dir;
-          if (j < 0 || j >= acts.length) return;
-          [acts[ai], acts[j]] = [acts[j], acts[ai]];
-          commit({ rerender: true });
-        }));
-      });
-      card.append(addBtn('+ Action', () => { acts.push({ action: 'showMessage', text: 'Hello' }); commit({ rerender: true }); }));
-      body.append(card);
-    });
-    body.append(addBtn('+ Trigger', () => {
-      triggers.push({ onEvent: 'GameStart', actions: [{ action: 'showMessage', text: 'Good luck' }] });
-      tidy();
-      commit({ rerender: true });
-    }));
-  }
-
-  function secCounters(body) {
-    body.append(scuEl('h3', {}, 'Counters'),
-      scuEl('p', { className: 'hint' }, 'Whole numbers the scenario names and drives: per character (the default), per team, or one for the match. Hooks add 1 on an event; triggers can add and reset too.'));
-    const c = scuIsObj(st.doc.counters) ? st.doc.counters : {};
-    const tidy = () => { if (Object.keys(c).length) st.doc.counters = c; else delete st.doc.counters; };
-    for (const [name, def] of Object.entries(c)) {
-      if (!scuIsObj(def)) continue;
-      const card = scuEl('div', { className: 'scn-item' });
-      const nameBox = scuEl('input', { type: 'text', value: name });
-      nameBox.onchange = () => {
-        const next = nameBox.value.trim();
-        if (!next || next === name || c[next]) { nameBox.value = name; return; }
-        const rebuilt = {};
-        for (const [k, v] of Object.entries(c)) rebuilt[k === name ? next : k] = v;
-        for (const k of Object.keys(c)) delete c[k];
-        Object.assign(c, rebuilt);
-        commit({ rerender: true });
-      };
-      card.append(scuEl('div', { className: 'scn-item-head' }, scuEl('b', {}, 'Counter'), nameBox,
-        removeBtn(() => { delete c[name]; tidy(); commit({ rerender: true }); })));
-      card.append(scuEl('div', { className: 'scn-params' },
-        scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'per'), scuSelect(SCN_COUNTER_PER, def.per, (v) => { scuPut(def, 'per', v || undefined); commit({ rerender: true }); }, { blank: 'character' })),
-        scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'max'), numBox(def, 'max', { min: 0, max: 1000, placeholder: '1000' })),
-        scuEl('label', { className: 'scn-f inline' }, scuEl('span', {}, 'resetAfterSeconds'), numBox(def, 'resetAfterSeconds', { int: false, min: 0, placeholder: 'never' }))));
-      card.append(field('add (hook)', jsonBox(() => def.add, (v) => scuPut(def, 'add', v), { rows: 3, hint: '{"onEvent":"PlayerKill","role":"attacker"} — needed on a counter per character.' })));
-      card.append(field('reset (hook or list)', jsonBox(() => def.reset, (v) => scuPut(def, 'reset', v), { rows: 2, hint: '{"onEvent":"PlayerDeath"}' })));
-      body.append(card);
-    }
-    body.append(addBtn('+ Counter', () => {
-      let n = 1;
-      while (c[`counter${n}`]) n++;
-      c[`counter${n}`] = { per: 'match' };
-      tidy();
-      commit({ rerender: true });
-    }));
-  }
 
   function secJson(body) {
     const t = scuEl('textarea', { className: 'scn-json scn-json-all', id: 'scn-json-all', spellcheck: false, value: st.text });
     t.oninput = () => setText(t.value, { from: 'json' });
-    body.append(scuEl('h3', {}, 'JSON'),
-      scuEl('p', { className: 'hint' }, 'The file exactly as the Manager will read it. Edits here and in the forms are the same edits. The check at the top runs as you type.'),
+    body.append(scuEl('h3', { className: 'sb-title' }, 'The file'),
+      scuEl('p', { className: 'sb-lead' }, 'The scenario exactly as the Manager reads it. Typing here and changing the steps are the same edits, and the check at the top runs as you type.'),
       t);
   }
   function syncJsonBox() {
@@ -1346,9 +774,10 @@ export function createScenarioWorkspace(deps) {
     return {
       get doc() { return st.doc; }, get text() { return st.text; }, get result() { return st.result; },
       get key() { return st.key; }, get manager() { return st.manager; }, get section() { return st.section; },
-      commit, setText, rerender: renderEditor, openText, labelsOnMap, mapObjects: deps.mapObjects,
+      get modId() { return st.modId; },
+      commit, setText, rerender: renderEditor, openText, labelsOnMap, mapObjects: deps.mapObjects, setManager, saveFile, openPublishDialog,
       go(section) { st.section = section; renderEditor(); deps.onSection?.(section); },
-      form: { field, textBox, numBox, boolSel, tick, jsonBox, removeBtn, addBtn, datalist, select: scuSelect, el: scuEl },
+      form: { removeBtn, addBtn, datalist, select: scuSelect, el: scuEl },
     };
   }
 
@@ -1357,12 +786,14 @@ export function createScenarioWorkspace(deps) {
     refresh() { const fit = $('scn-fit'); if (fit) fit.replaceChildren(renderFit()); if (st.studio && extras.some((x) => x.key === st.section && x.live)) renderEditor(); },
     get editorOpen() { return st.editorOpen; },
     get api() { return api(); },
-    /** Add studio sections: [{ key, label, render(body, api), after, studioOnly, live }]. */
+    /** Add steps: [{ key, label, order, render(body, api), studioOnly, live, accent }]. */
     addSections(list) { extras.push(...list); if (st.editorOpen) renderEditor(); },
+    /** `fn()` runs whenever a different scenario opens. */
+    onOpen(fn) { openHooks.push(fn); },
     setStudio, openEditor, saveFile, openPublishDialog,
     go(section) { st.section = section; if (st.editorOpen) renderEditor(); },
-    /** A finished scenario from the guide: open it in the studio. */
-    openGenerated(text, section = 'general') { openText(text); st.section = section; renderEditor(); },
+    /** A scenario made elsewhere (a restyle): open it at `section`. */
+    openGenerated(text, section = 'about') { openText(text); st.section = section; renderEditor(); deps.onSection?.(section); },
     /** What a project carries: every scenario kept in this browser. */
     projectScenarios() {
       return scuReadKept().map((e) => ({ fileName: e.fileName || scuFileName(validateScenario(e.text).data), text: e.text, modId: e.modId || 0, contentId: e.contentId || '' }));
