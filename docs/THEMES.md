@@ -38,7 +38,7 @@ Open a scenario in the **Studio** (see [SCENARIOS.md](SCENARIOS.md)).
   its budget: particles, and the area they cover.
 - **Palette**: up to 16 named colours the layers can use. `team` is the team
   colour of whoever the effect belongs to.
-- **Shapes**: up to 8 sprite shapes of your own, drawn from lines, circles and
+- **Shapes**: up to 8 particle shapes of your own, drawn from lines, circles and
   polygons that add, cut or keep. Each shows at full size and at the size it
   reads from 15 m away.
 - **Patterns**: up to 4 tiling patterns for the guns' and gear's surfaces,

@@ -84,7 +84,7 @@ export const SCENARIO_TEMPLATES = [
           { scopeType: 'team', id: 1, holsters: { waistLeft: 'Handgun', chestLeft: 'Grenade', backRight: 'Shotgun' } },
           { scopeType: 'team', id: 2, holsters: { waistLeft: 'Handgun', chestLeft: 'Grenade', backRight: 'Shotgun' } },
         ] } } } },
-  { id: 'medic', name: 'A medic on each team', note: 'Team Deathmatch: the operator gives one player per team the Medic tag; medics start with a healthpack and more health.',
+  { id: 'medic', name: 'A medic on each team', note: 'Team Deathmatch: whoever runs the match gives one player on each team the Medic role; medics start with health kits and more health.',
     data: { version: 1, id: 'medics', name: 'Medics',
       modes: { TeamDeathMatch: { rules: { WeaponSource: ['Spawners', 'Holsters'] },
         scopes: [{ scopeType: 'scenarioTag', id: 'medic', label: 'Medic', required: true, maxPlayers: 1,
@@ -305,7 +305,7 @@ export function createScenarioWorkspace(deps) {
     if (!st.key) {
       host.append(scuEl('p', { className: 'hint' },
         'A scenario changes how a match plays: rules and their locks, team and player health, loadouts, scoring, rounds, '
-        + 'Survival waves, and "when this happens, do that" triggers. The Spatial Ops Manager loads it for a session. '
+        + 'Survival waves, and "when this happens, do that" events. The Spatial Ops Manager loads it for a session. '
         + 'Write one here, check it the way the Manager does, keep it beside this map, and publish it to mod.io for the '
         + 'Manager\'s Online Library.'));
     } else {
@@ -314,7 +314,7 @@ export function createScenarioWorkspace(deps) {
         scuEl('div', { className: 'scn-title' }, s.name || s.title || s.id || 'Untitled scenario'),
         scuEl('div', { className: 'hint' }, [
           s.modes?.length ? s.modes.map((m) => SCU_MODE_NAME[m]).join(', ') : 'Any mode',
-          `${s.triggers || 0} trigger${s.triggers === 1 ? '' : 's'}`,
+          `${s.triggers || 0} event${s.triggers === 1 ? '' : 's'}`,
           s.counters ? `${s.counters} counter${s.counters === 1 ? '' : 's'}` : '',
           s.tags?.length ? `tags ${s.tags.join(', ')}` : '',
           st.modId ? `mod.io ${st.modId}` : '',
@@ -411,7 +411,7 @@ export function createScenarioWorkspace(deps) {
         else box.append(scuEl('div', { className: 'sc-line bad' }, `"${l.label}" is on no object. Label one in the inspector; labels match exactly, capitals included.`));
       }
     }
-    if (!r.sectioned) box.append(scuEl('div', { className: 'sc-line' }, 'No mode sections: it runs in whichever mode is played.'));
+    if (!r.sectioned) box.append(scuEl('div', { className: 'sc-line' }, 'No modes chosen: it runs in whichever mode is played.'));
     return box;
   }
 

@@ -219,9 +219,12 @@ const KEYS = {
     kind: INT, label: 'Game duration', confirmed: true, duration: true,
     fallback: 300, min: 10, max: 10000 * 60 + 59, unit: 's',
   },
+  // With one life each nobody comes back, so there is no wait to set.
   PlayerRespawnTime: {
     kind: INT, label: 'Player respawn time', confirmed: true,
     fallback: 3, min: 0, max: 300000, unit: 's',
+    when: (rs) => !(effectiveValue(rs, 'Permadeath') === 'Everyone' || effectiveValue(rs, 'TeamPermadeath') === 'Everyone'
+      || effectiveValue(rs, 'LifeMode') === 'Permadeath'),
   },
   RespawnInvulnerabilityTime: {
     kind: INT, label: 'Respawn invulnerability', confirmed: true,

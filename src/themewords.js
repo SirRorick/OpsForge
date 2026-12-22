@@ -95,6 +95,47 @@ export const TW_SHAPE_WORDS = {
   spark: 'four-way spark', square: 'square', flare: 'flare (rays)', flame: 'flame tongue', streak: 'slash',
 };
 
+/** An effect's variants in words: the one case it gets a look of its own for. */
+export const TW_VARIANT = {
+  player_death: { bot: 'a bot dying' },
+  bullet_tracer: { handgun: 'from the handgun', smg: 'from the SMG', shotgun: 'from the shotgun', sniper: 'from the sniper', minigun: 'from the minigun' },
+  muzzle_flash: { handgun: 'the handgun', smg: 'the SMG', shotgun: 'the shotgun', sniper: 'the sniper', minigun: 'the minigun', rpg: 'the RPG' },
+  bullet_impact: { concrete: 'on concrete', metal: 'on metal', wood: 'on wood', glass: 'on glass', plastic: 'on plastic' },
+  body_hit: { head: 'a headshot' },
+  explosion: { rocket: 'a rocket', grenade: 'a grenade', flashbang: 'a flashbang', barrel: 'a barrel' },
+};
+export const twVariant = (effect, v) => TW_VARIANT[effect]?.[v] || v;
+
+/** A drawn shape's parts in words: how a part joins, what it is, and its numbers. */
+export const TW_SHAPE_OPS = { add: 'Add', cut: 'Cut out', keep: 'Keep only the overlap' };
+export const TW_PRIMITIVE = {
+  circle: 'Circle', box: 'Box', triangle: 'Triangle', diamond: 'Diamond', polygon: 'Polygon', star: 'Star', ring: 'Ring', heart: 'Heart',
+  line: 'Line', outline: 'Your own outline',
+};
+export const TW_PART_KEY = {
+  size: ['Size', 'One number, or [width, height]. The canvas runs from −1 to 1.'],
+  at: ['Where', '[across, up], each from −1 to 1. 0, 0 is the middle.'],
+  rotate: ['Turn', 'Degrees.'],
+  corner: ['Round corners', '0 is square, 1 fully round.'],
+  sides: ['Sides', ''],
+  points: ['Points', ''],
+  inner: ['Inner size', 'How deep the points cut in: smaller is spikier.'],
+  thickness: ['Thickness', ''],
+  width: ['Width', ''],
+  width_end: ['Width at the end', 'Left empty, the same all along.'],
+  from: ['From', '[across, up]'],
+  to: ['To', '[across, up]'],
+  vertices: ['Corners', '[[across, up], …], 3 to 16 of them.'],
+  smooth: ['Round the join', 'How softly it blends into the parts before it.'],
+};
+
+const twRange = (r, unit) => (Array.isArray(r) ? (r[0] === r[1] ? `${r[0]}` : `${r[0]}–${r[1]}`) : `${r}`) + unit;
+/** One line for a resolved layer: how many, what shape, how big, for how long. */
+export function twLayerSays(L) {
+  const n = L.travel ? '1 bolt' : `${L.count}${L.rate ? ` + ${L.rate} a second` : ''}${L.bursts?.length ? ` + ${L.bursts.length} burst${L.bursts.length === 1 ? '' : 's'}` : ''}`;
+  return `${n} · ${TW_SHAPE_WORDS[L.sprite.shape] || L.sprite.shape} · ${twRange(L.size, ' m')} · ${L.travel ? 'flies to the hit' : twRange(L.lifetime, ' s')}${L.blend === 'solid' ? ' · solid' : ''}`;
+}
+
 /** Ready-made curves for the over-life keys, so nobody has to type [[t, v], …]. */
 export const TW_CURVES = {
   size_over_life: [

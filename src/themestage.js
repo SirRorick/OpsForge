@@ -30,12 +30,15 @@ import {
   TH_EFFECTS, TH_EFFECT_ORDER, TH_TEAM_PREVIEW, TH_GEAR_OWN, TH_HOLOGRAM_STOCK, TH_KILL_STOCK, TH_PATTERN_TILE,
   TH_PAINT_BLOCKS, TH_RELIEF_BLOCKS,
 } from './themeschema.js';
+import { twLayerSays, twVariant } from './themewords.js';
 
 export const TS_ITEMS = [
   ['handgun', 'Handgun', 'Handgun'], ['smg', 'SMG', 'SMG'], ['shotgun', 'Shotgun', 'Shotgun'], ['sniper', 'Sniper', 'Sniper'],
   ['rpg', 'RPG', 'RPG'], ['minigun', 'Minigun', 'Minigun'], ['grenade', 'Grenade', 'Grenade'], ['flashbang', 'Flashbang', 'Flashbang'],
   ['healthpack', 'Health pack', 'Healthpack'], ['shield', 'Riot shield', 'RiotShield'],
 ];
+const TS_PART_WORDS = { frame: 'Frame', grip: 'Grip', magazine: 'Magazine', fittings: 'Fittings', sights: 'Sights', ammo: 'Ammo', body: 'Body' };
+const TS_FINISH_WORDS = { metal: 'polished metal', lacquer: 'glossy paint', natural: 'its own texture', stock: 'the game\'s own look' };
 const TS_GEAR = new Set(['grenade', 'flashbang', 'healthpack', 'shield']);
 // Which theme part each of a prefab's nodes is, by the node's path. The first
 // rule that matches wins; `frame` on a gun splits into frame and grip by how
@@ -774,22 +777,22 @@ export function createThemeStage(host, deps) {
       const keyFx = st.variant ? `${st.effect}.${st.variant}` : st.effect;
       const fx = c?.effects?.[keyFx] || c?.effects?.[st.effect];
       const def = TH_EFFECTS[st.effect];
-      side.append(tsEl('h4', {}, def.label + (st.variant ? ` · ${st.variant}` : '')), tsEl('p', { className: 'hint' }, def.plays), tsEl('p', { className: 'hint' }, `Its job: ${def.job}`));
+      side.append(tsEl('h4', {}, def.label + (st.variant ? `: ${twVariant(st.effect, st.variant)}` : '')), tsEl('p', { className: 'hint' }, def.plays), tsEl('p', { className: 'hint' }, `Its job: ${def.job}`));
       if (!c) side.append(tsEl('p', { className: 'hint' }, 'No theme is selected: this is OpsForge\'s plain stand-in for the game\'s own effect.'));
       else if (!fx) side.append(tsEl('p', { className: 'hint' }, 'This theme leaves it out, so the game plays its own effect here (shown as OpsForge\'s stand-in).'));
       else {
-        if (!c?.effects?.[keyFx] && st.variant) side.append(tsEl('p', { className: 'hint' }, `No ${keyFx}: the game plays ${st.effect} for this variant.`));
+        if (!c?.effects?.[keyFx] && st.variant) side.append(tsEl('p', { className: 'hint' }, `This theme has no look of its own for ${twVariant(st.effect, st.variant)}, so the ${def.label.toLowerCase()} above plays.`));
         const b = fx.budget;
         const bar = (label, val, of, thinned) => tsEl('div', { className: 'ts-bar' + (val > of ? ' over' : '') },
           tsEl('span', {}, label), tsEl('i', { style: `--w:${Math.min(100, (val / of) * 100)}%` }), tsEl('b', {}, `${Math.round(val * 10) / 10} / ${of}${thinned != null ? ` → ${Math.round(thinned * 10) / 10}` : ''}`));
-        side.append(tsEl('h5', {}, 'Budget, each time it plays'),
+        side.append(tsEl('h5', {}, 'Each time it plays, against the most the game allows'),
           bar('Particles', b.particles, b.of, b.thinned?.particles),
-          bar('Area m²', b.area, b.areaOf, b.thinned?.area));
+          bar('Size, all told (m²)', b.area, b.areaOf, b.thinned?.area));
         if (b.thinned) side.append(tsEl('p', { className: 'hint bad' }, `Over budget: the game plays it at ${Math.round(b.scale * 100)}% of the particles${b.sizeScale < 0.999 ? ` and ${Math.round(b.sizeScale * 100)}% of the size` : ''}. The preview shows it thinned.`));
         side.append(tsEl('h5', {}, `${fx.layers.length} layer${fx.layers.length === 1 ? '' : 's'}`));
         fx.layers.forEach((L, i) => side.append(tsEl('div', { className: 'ts-layer' + (L.enabled ? '' : ' off') },
           tsEl('b', {}, `${i + 1}. ${L.name || (L.template ? L.template.replace(/_/g, ' ').replace(/^./, (ch) => ch.toUpperCase()) : L.sprite.shape)}`),
-          tsEl('small', {}, `${L.count}${L.rate ? ` + ${L.rate}/s` : ''} · ${L.sprite.shape} · ${L.blend} · ${L.lifetime.join('–')} s`))));
+          tsEl('small', {}, twLayerSays(L)))));
         const warns = (c.warnings || []).filter((w) => w.path.startsWith(`effects.${keyFx}`));
         for (const w of warns) side.append(tsEl('div', { className: 'scn-warn' }, tsEl('code', {}, w.path), ' ', w.message));
       }
@@ -799,10 +802,10 @@ export function createThemeStage(host, deps) {
       side.append(tsEl('h4', {}, TS_ITEMS.find((x) => x[0] === st.item)[1]));
       const parts = Object.entries(s.parts || {});
       if (!parts.length && !s.tint && !s.edge) side.append(tsEl('p', { className: 'hint' }, c ? 'This theme leaves its surfaces alone: the game\'s own look.' : 'No theme selected: the game\'s own look.'));
-      for (const [k, p] of parts) side.append(tsEl('div', { className: 'ts-layer' }, tsEl('b', {}, k), tsEl('small', {}, [p.finish || (p.color ? 'metal' : 'stock'), p.color, p.pattern ? `pattern ${p.pattern}` : '', p.shine !== undefined ? `shine ${p.shine}` : ''].filter(Boolean).join(' · '))));
-      if (s.tint) side.append(tsEl('p', { className: 'hint' }, `Tint ${s.tint} at ${s.tint_amount ?? 0.5}`));
-      if (s.edge) side.append(tsEl('p', { className: 'hint' }, `Edge ${s.edge} at ${s.edge_amount ?? 0.4}`));
-      if (s.counter?.digits || s.counter?.screen) side.append(tsEl('p', { className: 'hint' }, `Counter: digits ${s.counter.digits || 'stock'}, screen ${s.counter.screen || 'stock'}`));
+      for (const [k, p] of parts) side.append(tsEl('div', { className: 'ts-layer' }, tsEl('b', {}, TS_PART_WORDS[k] || k), tsEl('small', {}, [TS_FINISH_WORDS[p.finish || (p.color ? 'metal' : 'stock')] || p.finish, p.color, p.pattern ? `pattern "${p.pattern}"` : '', p.shine !== undefined ? `shine ${p.shine}` : ''].filter(Boolean).join(' · '))));
+      if (s.tint) side.append(tsEl('p', { className: 'hint' }, `Colour grade ${s.tint}, strength ${s.tint_amount ?? 0.5}`));
+      if (s.edge) side.append(tsEl('p', { className: 'hint' }, `Outline glow ${s.edge}, strength ${s.edge_amount ?? 0.4}`));
+      if (s.counter?.digits || s.counter?.screen) side.append(tsEl('p', { className: 'hint' }, `Ammo counter: numbers ${s.counter.digits || 'the game\'s own'}, lights ${s.counter.screen || 'the game\'s own'}`));
       const warns = (c?.warnings || []).filter((w) => w.path.startsWith('surfaces'));
       for (const w of warns) side.append(tsEl('div', { className: 'scn-warn' }, tsEl('code', {}, w.path), ' ', w.message));
       side.append(tsEl('p', { className: 'hint' }, 'Finishes, patterns and holograms are approximations of the game\'s shaders: close in colour and layout, not a headset capture.'));

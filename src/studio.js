@@ -18,10 +18,12 @@ import { THEME_STARTERS } from './themestarters.js';
 import { createScenarioBuilder } from './scenariobuilder.js';
 import { createPlayTest } from './playtest.js';
 import { checkTheme } from './themecheck.js';
-import { SCN_MODES, SCN_TEAM_MODES, SCN_ARENA_BOTS } from './scenarioschema.js';
+import { SCN_MODES, SCN_TEAM_MODES, SCN_ARENA_BOTS, SCN_MANAGER_LATEST } from './scenarioschema.js';
 import { checkScenario } from './scenario.js';
+import { SW_ACTION, SW_BOT, SW_TEAM_NAME } from './scenariowords.js';
 
 const STD_MODE_NAME = Object.fromEntries(SCN_MODES.map((m) => [m.id, m.name]));
+const STD_PER_WORDS = { character: 'each player and bot', team: 'each team', match: 'the whole match' };
 const STD_LOG_CLASS = { event: 'ev', ran: 'ran', failed: 'bad', skip: 'skip', wait: 'wait', counter: 'ctr', state: 'st', match: 'st', round: 'st', wave: 'st', warn: 'bad' };
 
 const stdEl = (tag, props = {}, ...kids) => {
@@ -156,22 +158,39 @@ export function createStudio(deps) {
     const f = api.form;
     const boxes = deps.mapObjects().filter((o) => /^DamageBox/.test(o.type));
     const labels = [...new Set(boxes.map((o) => o.props?.label).filter((l) => typeof l === 'string' && l))].sort();
-    body.append(f.el('h4', {}, 'Damage box sounds'),
-      f.el('p', { className: 'hint' }, `Whether a damage box plays its warning sound. A box takes the entry with its label, else the entry without one, else the map's own switch (the inspector's "Plays its warning sound"). An event ("Change crates or damage boxes") can change it during the match. This map has ${boxes.length} damage box${boxes.length === 1 ? '' : 'es'}${labels.length ? `, labelled ${labels.join(', ')}` : ''}. Needs the newer Manager.`));
     const list = Array.isArray(d.mapObjects) ? d.mapObjects : [];
     const tidy = () => { if (list.length) d.mapObjects = list; else delete d.mapObjects; };
+    body.append(f.el('h4', {}, 'Damage box sounds'));
+    const older = api.manager < SCN_MANAGER_LATEST;
+    if (older && !list.length) {
+      body.append(f.el('p', { className: 'hint' }, 'The earlier Manager (About → More settings) does not take damage box sounds, so there is nothing to set here.'));
+      return;
+    }
+    body.append(f.el('p', { className: 'hint' }, 'Whether damage boxes play their warning sound, which only the other team hears. A box follows the line for its label, else the line for every other box, else the map\'s own setting (the inspector\'s "Plays its warning sound"). An event ("Change crates or damage boxes") can change it during the match.'),
+      f.el('p', { className: 'hint' }, boxes.length ? `This map has ${boxes.length} damage box${boxes.length === 1 ? '' : 'es'}${labels.length ? `, labelled ${labels.join(', ')}` : ', none of them labelled'}.` : 'This map has no damage boxes; these lines apply on maps that have some.'));
+    if (older) body.append(f.el('p', { className: 'hint bad' }, 'The earlier Manager (About → More settings) refuses these lines: remove them, or choose the newer Manager.'));
     list.forEach((e, i) => {
       if (!e || typeof e !== 'object') return;
-      const lab = f.el('input', { type: 'text', value: e.label ?? '', placeholder: '(every box without an entry of its own)' });
-      lab.setAttribute('list', 'std-dl-dmg');
-      lab.oninput = () => { if (lab.value) e.label = lab.value; else delete e.label; api.commit(); };
-      body.append(f.el('div', { className: 'scn-item' }, f.el('div', { className: 'scn-params' },
-        f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'label'), lab),
-        f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'sound'), f.select([['true', 'plays'], ['false', 'silent']], String(e.sound ?? ''), (v) => { if (v === '') delete e.sound; else e.sound = v === 'true'; api.commit(); }, { blank: '…' })),
+      // One line may leave the label out (every other box), and each label has one line.
+      const taken = new Set(list.filter((x, j) => j !== i && x && typeof x === 'object').map((x) => x.label ?? ''));
+      const which = e.label === undefined ? '' : labels.includes(e.label) ? e.label : '__typed';
+      const opts = [...(taken.has('') ? [] : [['', 'Every other box']]), ...labels.filter((l) => !taken.has(l) || l === e.label).map((l) => [l, `Boxes labelled "${l}"`]), ['__typed', 'Boxes with another label…']];
+      const typed = f.el('input', { type: 'text', value: which === '__typed' ? e.label : '', placeholder: 'label', hidden: which !== '__typed', style: 'width:120px' });
+      typed.oninput = () => { if (typed.value) e.label = typed.value; api.commit(); };
+      const who = f.select(opts, which, (v) => {
+        if (v === '__typed') { e.label = typed.value || 'label'; typed.hidden = false; typed.value = e.label; typed.focus(); api.commit(); return; }
+        if (v) e.label = v; else delete e.label;
+        api.commit({ rerender: true });
+      });
+      const sound = f.select([['true', 'Play the warning sound'], ['false', 'Stay silent']], String(e.sound !== false), (v) => { e.sound = v === 'true'; api.commit(); });
+      body.append(f.el('div', { className: 'scn-item' }, f.el('div', { className: 'scn-params' }, who, typed, sound,
         f.removeBtn(() => { list.splice(i, 1); tidy(); api.commit({ rerender: true }); }))));
     });
-    body.append(f.datalist('std-dl-dmg', labels),
-      f.addBtn('+ Entry', () => { list.push({ sound: false }); tidy(); api.commit({ rerender: true }); }));
+    const used = new Set(list.map((x) => x?.label ?? ''));
+    const free = !used.has('') ? undefined : labels.find((l) => !used.has(l));
+    if (!used.has('') || free !== undefined || !labels.length) {
+      body.append(f.addBtn('+ A line', () => { list.push(used.has('') ? { label: free ?? 'label', sound: false } : { sound: false }); tidy(); api.commit({ rerender: true }); }));
+    }
   }
 
   // ---- the play test ------------------------------------------------------------------------
@@ -191,17 +210,21 @@ export function createStudio(deps) {
     const mode = st.play.mode;
     const team = SCN_TEAM_MODES.includes(mode) && mode !== 'Survival';
     body.append(f.el('h3', { className: 'sb-title' }, 'Try it on this map'),
-      f.el('p', { className: 'hint' }, 'Play this scenario on this map, in the browser: the rules, triggers, scoring, rounds and waves run as the Manager\'s guide describes them, and the effects are drawn in each player\'s theme. Bots walk the map\'s bot grid. Bot strength, reload time and the objective timings are OpsForge\'s stand-ins, not the game\'s numbers.'));
+      f.el('p', { className: 'hint' }, 'Play this scenario on this map, in the browser: the rules, events, scoring, rounds and waves run as the Manager\'s guide describes them, and the effects are drawn in each player\'s theme. Bots walk the map\'s bot grid. How strong bots are, reload times and the objective timings are OpsForge\'s stand-ins, not the game\'s numbers.'));
     const row = f.el('div', { className: 'scn-params' },
-      f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'mode'), f.select(list.map((m) => [m, `${STD_MODE_NAME[m]}${mapCan.has(m) ? '' : ' (the map cannot play it)'}`]), mode, (v) => { st.play.mode = v; api.rerender(); })));
-    if (team) row.append(f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'you play for'), f.select([[1, 'Team 1 (Blue)'], [2, 'Team 2 (Orange)']], st.play.team, (v) => { st.play.team = Number(v); })));
+      f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'Mode'), f.select(list.map((m) => [m, `${STD_MODE_NAME[m]}${mapCan.has(m) ? '' : ' (this map cannot play it)'}`]), mode, (v) => { st.play.mode = v; api.rerender(); })));
+    if (team) row.append(f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'You play for'), f.select([[1, SW_TEAM_NAME[1]], [2, SW_TEAM_NAME[2]]], st.play.team, (v) => { st.play.team = Number(v); })));
     if (mode !== 'Survival') {
       for (const t of team ? [1, 2] : [1]) {
         const n = f.el('input', { type: 'number', min: 0, max: 9, value: st.play.bots[t] ?? 0, style: 'width:60px' });
         n.oninput = () => { st.play.bots[t] = Math.max(0, Math.min(9, Number(n.value) || 0)); };
-        row.append(f.el('label', { className: 'scn-f inline' }, f.el('span', {}, team ? `lobby bots, team ${t}` : 'lobby bots'), n));
+        n.onchange = () => api.rerender();
+        row.append(f.el('label', { className: 'scn-f inline' }, f.el('span', {}, team ? `Lobby bots on the ${SW_TEAM_NAME[t].toLowerCase()}` : 'Lobby bots'), n));
       }
-      row.append(f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'lobby bot type'), f.select(SCN_ARENA_BOTS.filter((b) => b !== 'Helicopter' && b !== 'Drone'), st.play.lobbyBot, (v) => { st.play.lobbyBot = v; })));
+      // The kind only matters once there is a lobby bot to be one.
+      if (Object.entries(st.play.bots).some(([t, v]) => v > 0 && (team || t === '1'))) {
+        row.append(f.el('label', { className: 'scn-f inline' }, f.el('span', {}, 'They are'), f.select(SCN_ARENA_BOTS.filter((b) => b !== 'Helicopter' && b !== 'Drone').map((b) => [b, `${SW_BOT[b] || b}s`]), st.play.lobbyBot, (v) => { st.play.lobbyBot = v; })));
+      }
     }
     body.append(row);
     const nav = !!(vp.navMask && vp.navGrid && vp.navMask.some?.((x) => x));
@@ -217,9 +240,9 @@ export function createStudio(deps) {
       body.append(f.el('h4', {}, 'Last run'));
       body.append(f.el('div', { className: 'scn-result' },
         f.el('div', { className: 'sc-head ' + (last.result ? 'ok' : '') }, last.result ? last.result.text : 'Stopped before the match ended.'),
-        f.el('div', { className: 'sc-line' }, `${STD_MODE_NAME[last.mode]} · team scores ${last.teamScores[1]} to ${last.teamScores[2]}${last.rounds.length ? ` · ${last.rounds.length} round(s)` : ''}`),
-        ...last.counters.map((c) => f.el('div', { className: 'sc-line' }, `${c.name} (${c.per}): ${typeof c.value === 'object' ? JSON.stringify(c.value) : c.value}`))));
-      const filt = f.el('div', { className: 'seg' }, [['all', 'Everything'], ['triggers', 'Triggers only'], ['problems', 'Failures and waits']].map(([k, l]) =>
+        f.el('div', { className: 'sc-line' }, `${STD_MODE_NAME[last.mode]}${last.mode === 'FreeForAll' ? '' : last.mode === 'Survival' ? ` · team score ${last.teamScores[1]}` : ` · ${SW_TEAM_NAME[1].toLowerCase()} ${last.teamScores[1]}, ${SW_TEAM_NAME[2].toLowerCase()} ${last.teamScores[2]}`}${last.rounds.length ? ` · ${last.rounds.length} round${last.rounds.length === 1 ? '' : 's'}` : ''}`),
+        ...last.counters.map((c) => f.el('div', { className: 'sc-line' }, `Tally "${c.name}" (${STD_PER_WORDS[c.per] || c.per}): ${typeof c.value === 'object' ? JSON.stringify(c.value) : c.value}`))));
+      const filt = f.el('div', { className: 'seg' }, [['all', 'Everything'], ['triggers', 'Your events only'], ['problems', 'What failed or waited']].map(([k, l]) =>
         f.el('button', { type: 'button', className: 'btn' + (st.play.filter === k ? '' : ' ghost'), onclick: () => { st.play.filter = k; api.rerender(); } }, l)));
       body.append(filt);
       const keep = (e) => st.play.filter === 'all' ? !e.quiet || e.kind !== 'event'
@@ -229,7 +252,7 @@ export function createStudio(deps) {
       for (const e of last.log.filter(keep).slice(-600)) {
         logBox.append(f.el('div', { className: `std-l ${STD_LOG_CLASS[e.kind] || ''}` },
           f.el('i', {}, e.clock != null ? `${Math.floor(e.clock / 60)}:${String(e.clock % 60).padStart(2, '0')}` : '—'), ' ', e.text,
-          e.results?.length ? f.el('small', {}, ` → ${e.results.map((r) => `${r.action} ${r.ok ? '✓' : `✗ ${r.why || ''}`}${r.note ? ` (${r.note})` : ''}`).join(', ')}`) : ''));
+          e.results?.length ? f.el('small', {}, ` → ${e.results.map((r) => `${SW_ACTION[r.action]?.label || r.action} ${r.ok ? '✓' : `✗ ${r.why || ''}`}${r.note ? ` (${r.note})` : ''}`).join(', ')}`) : ''));
       }
       body.append(logBox);
     }

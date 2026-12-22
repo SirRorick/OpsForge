@@ -73,20 +73,21 @@ export const SW_STAT = {
 
 export const SW_WEAPON_SETTING = {
   damagePerHit: { label: 'Damage per hit' },
-  roundsPerReload: { label: 'Rounds in a magazine' },
-  secondsBetweenShots: { label: 'Seconds between shots' },
+  roundsPerReload: { label: 'Shots before reloading' },
+  secondsBetweenShots: { label: 'Seconds between shots', help: 'The shortest gap from one shot to the next.' },
   infiniteAmmo: { label: 'Unlimited ammo' },
   blastDamage: { label: 'Blast damage' },
-  blastRadius: { label: 'Blast radius', unit: 'm' },
-  healPerSecond: { label: 'Healing a second', help: 'For three seconds.' },
-  healRadius: { label: 'Healing radius', unit: 'm' },
-  shieldHealth: { label: 'Shield strength' },
+  blastRadius: { label: 'Blast reaches', unit: 'm' },
+  healPerSecond: { label: 'Healing a second', help: 'Given each second, for three seconds.' },
+  healRadius: { label: 'Healing reaches', unit: 'm' },
+  shieldHealth: { label: 'Shield strength', help: 'The damage it takes before it breaks.' },
 };
-/** Where a weapon's normal value needs a word. */
+/** Where a weapon's normal value needs a word. It replaces the setting's own help. */
 export const SW_WEAPON_NOTE = {
-  'Shotgun.damagePerHit': 'per pellet, ten pellets a shot',
-  'Shotgun.roundsPerReload': 'shots a pump',
-  'MinigunMounted.roundsPerReload': 'shots before it overheats',
+  'Shotgun.damagePerHit': 'Per pellet: a shot is ten pellets.',
+  'Shotgun.roundsPerReload': 'Shots per pump.',
+  'MinigunMounted.roundsPerReload': 'Shots before it overheats.',
+  'Handgun.secondsBetweenShots': '0: as fast as the trigger is pulled.',
 };
 
 export const SW_BOT_GROUP = { all: 'Every bot', team1: 'Blue team\'s bots', team2: 'Orange team\'s bots' };
@@ -103,11 +104,11 @@ export const SW_BOT_PARAM = {
 // who knows the lobby finds it.
 
 export const SW_RULE = {
-  GameDuration: { step: 'match', label: 'Match length', lobby: 'Game Duration', clock: true },
-  ScoreObjective: { step: 'match', label: 'Points to win', lobby: 'Score Objective' },
-  FlagObjective: { step: 'match', label: 'Captures to win', lobby: 'Flags Objective' },
+  GameDuration: { step: 'match', label: 'Match length', lobby: 'Game Duration', clock: true, help: 'The match ends when the clock runs out.' },
+  ScoreObjective: { step: 'match', label: 'Points to win', lobby: 'Score Objective', help: 'The match ends as soon as someone has this many.', teamHelp: 'The match ends as soon as a team has this many.' },
+  FlagObjective: { step: 'match', label: 'Captures to win', lobby: 'Flags Objective', help: 'The match ends as soon as a team has captured this many flags.' },
   FlagRespawn: { step: 'match', label: 'Flags come back after a capture', lobby: 'Flag Respawn', help: 'Off: each flag can be captured once, and the match ends when all are taken.' },
-  DominationObjective: { step: 'match', label: 'Points to win', lobby: 'Domination Objective', help: 'Held capture zones earn the points.' },
+  DominationObjective: { step: 'match', label: 'Points to win', lobby: 'Domination Objective', help: 'Held capture zones earn the points; the match ends as soon as a team has this many.' },
   LifeMode: { step: 'match', label: 'Lives', lobby: 'Life Mode',
     options: { IndividualLives: 'Each player has their own', TeamLives: 'The team shares them', Permadeath: 'One life each', Unlimited: 'Unlimited' } },
   PlayerMaxLives: { step: 'match', label: 'Lives for each player', lobby: 'Individual Player Lives' },
@@ -117,12 +118,13 @@ export const SW_RULE = {
   TeamPermadeath: { step: 'match', label: 'One life only for', lobby: 'Team Permadeath',
     options: { Off: 'Nobody', Team1: 'The blue team', Team2: 'The orange team', Everyone: 'Everyone' } },
   PlayerRespawnTime: { step: 'match', label: 'Wait before coming back', lobby: 'Player Respawn Time', help: 'Seconds a player who died waits to respawn.' },
-  FriendlyFire: { step: 'match', label: 'Friendly fire', lobby: 'Friendly Fire', help: 'Players can hurt their own team.' },
+  FriendlyFire: { step: 'match', label: 'Friendly fire', lobby: 'Friendly Fire', help: 'Players can hurt their own team.', survivalHelp: 'Players can hurt each other.' },
   RespawnInvulnerabilityTime: { step: 'match', more: true, label: 'Spawn protection', lobby: 'Respawn Invulnerability Time', help: 'Seconds a player cannot be hurt after coming back.' },
-  DamageModifier: { step: 'match', more: true, label: 'Weapon damage', lobby: 'Damage Modifier', help: '100 % is normal.' },
-  DamageBoxDamageModifier: { step: 'match', more: true, label: 'Damage box damage', lobby: 'Damage Box Modifier', help: '100 % is normal.' },
+  DamageModifier: { step: 'match', more: true, label: 'Weapon damage', lobby: 'Damage Modifier', help: 'How hard every weapon hits: 100 % is normal, 200 % twice as hard.' },
+  DamageBoxDamageModifier: { step: 'match', more: true, label: 'Damage box damage', lobby: 'Damage Box Modifier', help: 'How hard damage boxes hurt: 100 % is normal.' },
   BarrierPenaltyTime: { step: 'match', more: true, label: 'Time out after walking into scenery', lobby: 'Penalty Time',
-    help: 'A player whose head or body goes into a wall or a crate cannot shoot or grab and drops the flag; once out, they wait this long.' },
+    help: 'A player whose head or body goes into a wall or a crate cannot shoot or pick anything up; once they are out, they wait this long.',
+    flagHelp: 'A player whose head or body goes into a wall or a crate cannot shoot or pick anything up, and drops the flag; once they are out, they wait this long.' },
   RequirePlayersInSpawnZone: { step: 'match', more: true, label: 'Everyone stands in their spawn zone to start', lobby: 'Require Players In Spawn Zones At Match Start' },
   ShowSpawnZoneArrowInLobby: { step: 'match', more: true, label: 'Show the way to the spawn zone in the lobby', lobby: 'Show Arrow To Spawn Zone In Lobby' },
   ShowDistanceToObjective: { step: 'match', more: true, label: 'Show the distance to the objective', lobby: 'Show Distance To Objective' },
@@ -134,9 +136,10 @@ export const SW_RULE = {
     options: { Spawners: 'Spawners on the map', Holsters: 'Holsters: players start carrying them' } },
   EnableAllowedWeapons: { step: 'weapons', label: 'Which weapons the spawners offer', lobby: 'Enable Allowed Weapons', pair: 'AllowedWeapons' },
   AllowedWeapons: { step: 'weapons', label: 'Weapons the spawners offer', lobby: 'Allowed Weapons', partOf: 'EnableAllowedWeapons' },
-  EnableWeaponRespawnTimePerWeaponType: { step: 'weapons', label: 'A spawner offers a weapon again after', lobby: 'Weapon Respawn Time', pair: 'WeaponRespawnTime' },
+  EnableWeaponRespawnTimePerWeaponType: { step: 'weapons', label: 'A taken weapon is replaced after', lobby: 'Weapon Respawn Time', pair: 'WeaponRespawnTime',
+    help: 'Seconds before a spawner or a holster has a new one ready.' },
   WeaponRespawnTime: { step: 'weapons', label: 'Weapon respawn', lobby: 'Weapon Respawn Time', partOf: 'EnableWeaponRespawnTimePerWeaponType' },
-  WeaponDespawnTime: { step: 'weapons', more: true, label: 'A dropped weapon vanishes after', lobby: 'Weapon Despawn Time' },
+  WeaponDespawnTime: { step: 'weapons', more: true, label: 'A dropped weapon vanishes after', lobby: 'Weapon Despawn Time', help: 'Seconds a weapon left on the floor stays there.' },
   SingleWeaponPerSpawner: { step: 'weapons', more: true, label: 'One weapon per spawner', lobby: 'Single Weapon Per Spawner' },
   OneHandShootAllowed: { step: 'weapons', more: true, label: 'One-handed firing', lobby: 'One-Handed Firing Allowed' },
 
@@ -147,8 +150,42 @@ for (const w of ['Handgun', 'SMG', 'Shotgun', 'Sniper', 'Grenade', 'Healthpack',
   SW_RULE[`WeaponRespawnTime${w}`] = { step: 'weapons', label: swWeapon(w), lobby: `${swWeapon(w)} Respawn Time`, partOf: 'EnableWeaponRespawnTimePerWeaponType' };
 }
 for (const [slot, id] of Object.entries(SW_HOLSTER_RULE)) {
-  SW_RULE[id] = { step: 'weapons', more: true, holsterRule: slot, label: `Allowed in the ${SW_HOLSTER[slot].toLowerCase()} holster`, lobby: `${SW_HOLSTER[slot]} Holster`,
-    help: 'A starting weapon this holster does not allow is swapped for the first one it does.' };
+  SW_RULE[id] = { step: 'weapons', more: true, holsterRule: slot, label: `Allowed in the ${SW_HOLSTER[slot].toLowerCase()} holster`, lobby: id.replace(/([a-z])([A-Z])/g, '$1 $2'),
+    help: 'What a player may carry here. A starting weapon it does not allow is swapped for the first one it does.' };
+}
+
+/** A rule's help in a mode: some say it differently where there are teams, flags, or one side. */
+export function swRuleHelp(id, mode, sec) {
+  const w = SW_RULE[id] || {};
+  if (id === 'GameDuration' && sec?.overrideMatchEnd === true) return 'Only your events end this match: the clock still counts down, and an event can end the match when it runs out.';
+  if (mode === 'Survival' && w.survivalHelp) return w.survivalHelp;
+  if (mode === 'CaptureTheFlag' && w.flagHelp) return w.flagHelp;
+  if (SCN_TEAM_MODES.includes(mode) && mode !== 'Survival' && w.teamHelp) return w.teamHelp;
+  return w.help || '';
+}
+
+/**
+ * Why a rule would change nothing in `mode` with the section `sec` as it
+ * stands, or '' when it can. Only what the game itself says: a respawn wait
+ * when nobody comes back, a score target when only events end the match,
+ * spawner rules with weapons from holsters only, holster rules with weapons
+ * from spawners only. The holsters refill on the same respawn and despawn
+ * times as the spawners, so those two count for both.
+ */
+export function swRuleIdle(mode, id, sec) {
+  const rules = swIsObj(sec?.rules) ? sec.rules : {};
+  const has = (k) => !!scnRuleFor(mode, k);
+  const val = (k) => (k in rules ? rules[k] : scnRuleFor(mode, k)?.def);
+  const src = swArr(val('WeaponSource'));
+  const oneLife = (has('Permadeath') && val('Permadeath') === 'Everyone') || (has('TeamPermadeath') && val('TeamPermadeath') === 'Everyone')
+    || (has('LifeMode') && val('LifeMode') === 'Permadeath');
+  if (id === 'PlayerRespawnTime' && oneLife) return 'Everyone has one life, so nobody comes back to wait.';
+  if (['ScoreObjective', 'FlagObjective', 'DominationObjective'].includes(id) && sec?.overrideMatchEnd === true) {
+    return 'Only your events end this match (Scoring and winning), so reaching it ends nothing.';
+  }
+  if ((id === 'EnableAllowedWeapons' || id === 'SingleWeaponPerSpawner') && !src.includes('Spawners')) return 'Weapons come only from holsters, so the spawners on the map are not used.';
+  if (SW_RULE[id]?.holsterRule && !src.includes('Holsters')) return 'Weapons come only from spawners, so nobody carries anything in a holster.';
+  return '';
 }
 
 /** The rules a step shows for a mode, in order, `more` ones last. Paired rules are shown by their first. */
@@ -165,6 +202,28 @@ export function swRulesFor(step, mode) {
     out.push(id);
   }
   return out.sort((a, b) => (SW_RULE[a].more ? 1 : 0) - (SW_RULE[b].more ? 1 : 0));
+}
+
+/** A map object's (or holster's) weapon word, as the rules spell it. */
+export const SW_RULE_WEAPON = { Handgun: 'Revolver', SMG: 'TommyGun', Sniper: 'SniperRifle', Healthpack: 'HealthKit' };
+/**
+ * Why players in `mode` could never hold `weapon` (the object spelling), or ''.
+ * The mounted minigun stands on the map and is no spawner's or holster's, so it
+ * is always reachable where a map has one.
+ */
+export function swWeaponIdle(mode, weapon, sec) {
+  if (weapon === 'MinigunMounted') return '';
+  const rules = swIsObj(sec?.rules) ? sec.rules : {};
+  const val = (k) => (k in rules ? rules[k] : scnRuleFor(mode, k)?.def);
+  const word = SW_RULE_WEAPON[weapon] || weapon;
+  const src = swArr(val('WeaponSource'));
+  const spawned = src.includes('Spawners') && (val('EnableAllowedWeapons') !== true || swArr(val('AllowedWeapons')).includes(word));
+  const holstered = src.includes('Holsters') && Object.values(SW_HOLSTER_RULE).some((k) => swArr(val(k)).includes(word));
+  if (spawned || holstered) return '';
+  const why = [];
+  if (src.includes('Spawners')) why.push('the spawners do not offer it');
+  if (src.includes('Holsters')) why.push('no holster allows it');
+  return `Nobody can get one in this mode: ${why.join(' and ')} (the rules above).`;
 }
 
 /** Every rule id a row stands for: itself and what it carries (the allowed list, the respawn times). */
@@ -581,7 +640,7 @@ export const SW_RECIPES = [
     build: () => ({ triggers: [{ onEvent: 'WaveCompleted', maxRuns: 1, conditions: [{ condition: 'wave', compare: '>=', value: 10 }], actions: [{ action: 'endMatch' }] }] }) },
   { id: 'endAtScore', group: 'Endings', name: 'End when a team reaches a score', note: 'Checked every second: the match ends as soon as either team has 1000 points.', modes: [...SCN_TEAM_MODES, 'Survival'],
     build: (d, mode) => ({ triggers: (mode === 'Survival' ? [1] : [1, 2]).map((t) => ({ onEvent: 'MatchTimeChanged', maxRuns: 1, conditions: [{ condition: 'teamScore', team: t, compare: '>=', value: 1000 }], actions: [{ action: 'endMatch' }] })) }) },
-  { id: 'endOnTime', group: 'Endings', name: 'End when the clock runs out', note: 'For a scenario that ends the match itself: without this, only another event or the operator ends it.',
+  { id: 'endOnTime', group: 'Endings', name: 'End when the clock runs out', note: 'For a scenario that ends the match itself: without this, only another event or the person running the match ends it.',
     build: () => ({ triggers: [{ onEvent: 'MatchTimeChanged', maxRuns: 1, conditions: [{ condition: 'timeRemaining', compare: '<=', value: 0 }], actions: [{ action: 'endMatch' }] }] }) },
   { id: 'killPoints', group: 'Points', name: 'Kills score 100, as the game normally gives', note: 'For a scenario whose events give every point: the killer and their team get 100 a kill of someone on another team. Added for you when an event takes the scoring over.', ownsScoring: true, modes: ['TeamDeathMatch', 'FreeForAll', 'Survival'],
     // Free For All has no team score: there, only the killer's own.

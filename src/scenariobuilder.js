@@ -28,7 +28,7 @@ import {
   SW_SCALER_COUNT, SW_SCALER_PARAM, SW_TEAM_SCALER_PARAM, SW_OPERATION, SW_STANDING, SW_EVENT_GROUPS,
   SW_EVENT, swRole, SW_COMPARE, SW_CONDITION, SW_ACTION_GROUPS, SW_ACTION, swParam, swSayTrigger, swSayCounter, swSayWin,
   SW_RECIPES, swModes, swRecipeFits, swAddRecipe, swCopyMode, swSlug, swRenameCounter, swRenameTag, swRemoveMode,
-  swSayScope, swPathStep,
+  swSayScope, swPathStep, swRuleHelp, swRuleIdle, swWeaponIdle, SW_RULE_WEAPON, SW_HOLSTER_RULE,
 } from './scenariowords.js';
 
 const sbIsObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -150,7 +150,8 @@ function sbText(value, { max, placeholder, area, width } = {}, set) {
 }
 
 /** A labelled row: the words on the left with what state it is in under them, the control on the right. */
-function sbRow(label, control, { help, lobby, state, className = '' } = {}) {
+function sbRow(label, control, { help, lobby, state, className = '', idle = '' } = {}) {
+  if (idle) { help = idle; className += ' idle'; }
   return sbEl('div', { className: `sb-row ${className}` },
     sbEl('div', { className: 'sb-lab' }, sbEl('b', {}, label), lobby ? sbEl('small', { className: 'sb-lobby' }, `In the lobby: ${lobby}`) : '', help ? sbEl('small', {}, help) : '',
       state || ''),
@@ -245,8 +246,11 @@ export function createScenarioBuilder(deps) {
     if (!s.locked.length) delete s.locked;
   }
 
+  /** Rules whose value decides whether others do anything: a change redraws the step. */
+  const SB_DRIVERS = new Set(['WeaponSource', 'Permadeath', 'TeamPermadeath', 'LifeMode', 'EnableAllowedWeapons', 'AllowedWeapons', ...Object.values(SW_HOLSTER_RULE)]);
+
   /** One rule (or a rule and the ones it carries), with its default, reset and host lock. */
-  function ruleRow(api, mode, id, { compact = false } = {}) {
+  function ruleRow(api, mode, id, { compact = false, idle = '' } = {}) {
     const w = swRule(id);
     const r = scnRuleFor(mode, id);
     if (!r) return '';
@@ -263,8 +267,11 @@ export function createScenarioBuilder(deps) {
     };
     const state = sbEl('div', { className: 'sb-state' });
     let row = null;
-    const redraw = () => { api.commit(); const n = ruleRow(api, mode, id, { compact }); row.replaceWith(n); };
-    const typed = () => { api.commit(); paint(); };
+    const drives = fam.some((k) => SB_DRIVERS.has(k));
+    const redraw = () => { if (drives) { api.commit({ rerender: true }); return; } api.commit(); const n = ruleRow(api, mode, id, { compact, idle }); row.replaceWith(n); };
+    const typed = () => { if (drives) { api.commit({ rerender: true }); return; } api.commit(); paint(); };
+    // Typing a number never redraws: the box would lose the keystroke after.
+    const quiet = () => { api.commit(); paint(); };
     function paint() {
       row.classList.toggle('set', isSet());
       state.replaceChildren();
@@ -284,16 +291,16 @@ export function createScenarioBuilder(deps) {
           } }, locked ? 'Fixed' : 'Host can change'),
         sbEl('button', { type: 'button', className: 'sb-reset', title: 'Back to the game\'s default', onclick: () => { for (const k of fam) put(k, undefined); redraw(); } }, '↺'));
     }
-    let help = compact ? '' : w.help;
+    let help = compact ? '' : swRuleHelp(id, mode, S());
     if (!compact && ['ScoreObjective', 'FlagObjective', 'DominationObjective'].includes(id) && S().rounds && !(id in rules())) {
       help = 'Rounds are on, so this target is off (set to its highest) unless you set it here.';
     }
-    row = sbRow(w.label, ruleControl(api, mode, id, { get, put, typed, redraw }), { help, lobby: compact ? '' : w.lobby !== w.label ? w.lobby : '', state, className: compact ? 'compact' : '' });
+    row = sbRow(w.label, ruleControl(api, mode, id, { get, put, typed, redraw, quiet }), { help, idle, lobby: compact ? '' : w.lobby !== w.label ? w.lobby : '', state, className: compact ? 'compact' : '' });
     paint();
     return row;
   }
 
-  function ruleControl(api, mode, id, { get, put, typed, redraw }) {
+  function ruleControl(api, mode, id, { get, put, typed, redraw, quiet }) {
     const r = scnRuleFor(mode, id);
     const w = swRule(id);
     if (w.clock) return sbClock(get(id), r, (v) => { put(id, v); typed(); });
@@ -301,7 +308,7 @@ export function createScenarioBuilder(deps) {
       const v = get('LifeMode');
       const box = sbEl('div', { className: 'sb-stack' }, sbSeg(Object.entries(w.options), v, (x) => { put('LifeMode', x); redraw(); }));
       const n = v === 'IndividualLives' ? 'PlayerMaxLives' : v === 'TeamLives' ? 'TeamMaxLives' : null;
-      if (n) box.append(sbEl('label', { className: 'sb-inline' }, swRule(n).label, sbRuleNum(get(n), scnRuleFor(mode, n), (x) => { put(n, x); typed(); })));
+      if (n) box.append(sbEl('label', { className: 'sb-inline' }, swRule(n).label, sbRuleNum(get(n), scnRuleFor(mode, n), (x) => { put(n, x); quiet(); })));
       return box;
     }
     if (id === 'EnableAllowedWeapons') {
@@ -349,13 +356,24 @@ export function createScenarioBuilder(deps) {
   /** The rules a step shows, split into the first ones and "More settings". */
   function ruleList(body, api, mode, step, { lead } = {}) {
     const ids = swRulesFor(step, mode);
-    const main = ids.filter((id) => !swRule(id).more);
-    const rest = ids.filter((id) => swRule(id).more);
+    const sec = api.doc.modes?.[mode];
+    const why = new Map(ids.map((id) => [id, swRuleIdle(mode, id, sec)]));
+    const main = ids.filter((id) => !swRule(id).more && !why.get(id));
+    const rest = ids.filter((id) => swRule(id).more && !why.get(id));
+    const idle = ids.filter((id) => why.get(id));
     if (lead) body.append(note(lead));
     for (const id of main) body.append(ruleRow(api, mode, id));
     if (rest.length) body.append(more(`${step}-rules`, `More settings (${rest.length})`, (d) => { for (const id of rest) d.append(ruleRow(api, mode, id)); }));
+    if (idle.length) {
+      const rules = sbIsObj(sec?.rules) ? sec.rules : {};
+      const set = idle.filter((id) => swRuleFamily(id).some((k) => k in rules)).length;
+      body.append(more(`${step}-idle`, `Doing nothing right now (${idle.length}${set ? `, ${set} you set` : ''})`, (d) => {
+        d.append(note('These would make no difference with the other settings as they are. The reason is under each one.', 'small'));
+        for (const id of idle) d.append(ruleRow(api, mode, id, { idle: why.get(id) }));
+      }, { open: set > 0 || bst.more.has(`${step}-idle`) }));
+    }
   }
-  const LOCK_NOTE = 'A setting you change is how the match starts. "Host can change" lets the person running the match change it back in the lobby; "Fixed" greys it out there.';
+  const LOCK_NOTE = 'A setting you change is how the match starts. Its button then says "Host can change": whoever runs the match can still change it in the lobby. Click it to make it "Fixed".';
 
   // ---- step: about ------------------------------------------------------------------------
   function stepAbout(body, api) {
@@ -375,7 +393,7 @@ export function createScenarioBuilder(deps) {
     body.append(more('about', 'More settings', (m) => {
       m.append(sbRow('File id', sbText(d.id, { max: 64, placeholder: swSlug(d.name) }, (v) => { sbPut(d, 'id', v.trim() || undefined); api.commit(); }),
         { help: 'How the Manager tells scenarios apart. Made from the name until you change it here.' }));
-      m.append(sbRow('Manager it must load in', sbSelect(Object.entries(SCN_MANAGERS).map(([v, x]) => [v, x.label]), String(api.manager), (v) => api.setManager(v)),
+      m.append(sbRow('Which Manager it is for', sbSelect(Object.entries(SCN_MANAGERS).map(([v, x]) => [v, x.label]), String(api.manager), (v) => api.setManager(v)),
         { help: 'The earlier Manager refuses themes, damage box sounds, "can happen in the lobby" and the newer events.' }));
     }));
   }
@@ -460,12 +478,16 @@ export function createScenarioBuilder(deps) {
     if (!mode) return;
     ruleList(body, api, mode, 'weapons');
     body.append(sbEl('h4', {}, 'How each weapon works'),
-      note('For every player\'s weapons in this mode. Empty means the game\'s normal value, shown in grey; bots keep theirs. The damage still goes through "Weapon damage" and a team\'s damage.'));
+      note('These change the weapons players carry in this mode; bots keep their own. A box left empty keeps the normal value, shown in grey. "Weapon damage" (The match) and a team\'s Damage still multiply the damage.'));
     sharedNote(body, api, 'weapons', mode);
+    const sec = api.doc.modes?.[mode];
+    const unreachable = [];
     for (const [wp, takes] of Object.entries(SCN_WEAPON_SETTINGS)) {
       const cur = () => blockOf(api, 'weapons', mode)?.settings?.[wp] || {};
       const count = Object.keys(cur()).length;
-      body.append(more(`weapon-${wp}`, `${swWeapon(wp)}${count ? ` · ${count} changed` : ''}`, (d) => {
+      const gone = swWeaponIdle(mode, wp, sec);
+      const block = more(`weapon-${wp}`, `${swWeapon(wp)}${count ? ` · ${count} changed` : ''}`, (d) => {
+        if (gone) d.append(note(gone, 'warn'));
         for (const [k, spec] of Object.entries(takes)) {
           const words = SW_WEAPON_SETTING[k] || { label: k };
           const normal = SCN_WEAPON_NORMAL[wp]?.[k];
@@ -480,9 +502,17 @@ export function createScenarioBuilder(deps) {
           const ctl = spec.type === 'bool' ? sbYesNo(cur()[k], (v) => write(v ? true : undefined), { no: 'No', yes: 'Yes' })
             : sbNum(cur()[k], { min: spec.min, max: spec.max, int: spec.type === 'int', unit: words.unit, placeholder: normal === undefined ? '' : String(normal) }, write);
           const n = SW_WEAPON_NOTE[`${wp}.${k}`];
-          d.append(sbRow(words.label, ctl, { help: [normal !== undefined ? `Normal: ${normal}${words.unit ? ` ${words.unit}` : ''}` : '', n, words.help].filter(Boolean).join('. ') }));
+          d.append(sbRow(words.label, ctl, { help: [n || words.help, normal !== undefined && spec.type !== 'bool' ? `Normally ${normal}${words.unit ? ` ${words.unit}` : ''}.` : ''].filter(Boolean).join(' ') }));
         }
-      }));
+      });
+      if (gone) unreachable.push([wp, block, count]); else body.append(block);
+    }
+    if (unreachable.length) {
+      const set = unreachable.filter(([, , c]) => c).length;
+      body.append(more(`weapons-idle-${mode}`, `Weapons nobody can get in this mode (${unreachable.length}${set ? `, ${set} changed` : ''})`, (d) => {
+        d.append(note('The rules above keep these out of players\' hands, so their settings would do nothing.', 'small'));
+        for (const [, block] of unreachable) d.append(block);
+      }, { open: set > 0 || bst.more.has(`weapons-idle-${mode}`) }));
     }
   }
 
@@ -517,20 +547,46 @@ export function createScenarioBuilder(deps) {
     box.append(sbRow(SW_STAT.damageMultiplier.label, sbNum(stats().damageMultiplier, { min: 0.01, int: false, unit: '×', placeholder: '1' }, (v) => write('damageMultiplier', v)), { help: SW_STAT.damageMultiplier.help }));
     box.append(sbRow(SW_STAT.infiniteAmmo.label, sbYesNo(stats().infiniteAmmo, (v) => write('infiniteAmmo', v ? true : undefined), { no: 'No', yes: 'Yes' })));
     const hol = () => S(false)?.holsters || {};
+    const sec = api.doc.modes?.[mode];
+    const ruleVal = (k) => (sbIsObj(sec?.rules) && k in sec.rules ? sec.rules[k] : scnRuleFor(mode, k)?.def);
+    const holstersOn = sbArr(ruleVal('WeaponSource')).includes('Holsters');
+    const chosen = Object.keys(hol()).length;
+    if (!holstersOn && !chosen) return;
     const grid = sbEl('div', { className: 'sb-holsters' });
+    const refused = [];
     for (const slot of ['backLeft', 'backRight', 'chestLeft', 'chestRight', 'waistLeft', 'waistRight']) {
-      grid.append(sbEl('label', { className: 'sb-inline' }, SW_HOLSTER[slot], sbSelect([...SCN_HOLSTER_SLOTS[slot], 'None'].map((w) => [w, swWeapon(w)]), hol()[slot], (v) => {
+      const allows = sbArr(ruleVal(SW_HOLSTER_RULE[slot]));
+      const ok = (w) => w === 'None' || allows.includes(SW_RULE_WEAPON[w] || w);
+      if (hol()[slot] && !ok(hol()[slot])) refused.push(`${swWeapon(hol()[slot]).toLowerCase()} on the ${SW_HOLSTER[slot].toLowerCase()}`);
+      grid.append(sbEl('label', { className: 'sb-inline' }, SW_HOLSTER[slot], sbSelect([...SCN_HOLSTER_SLOTS[slot], 'None'].map((w) => [w, ok(w) ? swWeapon(w) : `${swWeapon(w)} (this holster does not allow it)`]), hol()[slot], (v) => {
         const s = S(true);
         s.holsters = sbIsObj(s.holsters) ? s.holsters : {};
         sbPut(s.holsters, slot, v || undefined);
         tidyScopes(api, mode);
-        api.commit();
+        api.commit({ rerender: true });
       }, { blank: 'As the lobby has it' })));
     }
-    box.append(sbRow('Starting weapons', grid, { help: 'What they carry when the match starts. Only used when weapons come from holsters (the Weapons step).' }));
+    box.append(sbRow('Starting weapons', grid, {
+      help: refused.length ? `The holster rules (Weapons → More settings) do not allow the ${refused.join(' or the ')}, so the game swaps ${refused.length === 1 ? 'it' : 'them'} for the first weapon the holster allows.` : 'What they carry in each holster when the match starts.',
+      idle: holstersOn ? '' : 'Not used: weapons come only from spawners in this mode (the Weapons step).',
+    }));
   }
 
   /** "Grows with the number of players": a team's scaler. */
+  /** The values a scaler rule may pick: one rule per counted thing and value, and `can` filters what exists to scale. */
+  const scalerParams = (list, i, params, can = () => true) => Object.entries(params)
+    .filter(([k]) => k === list[i]?.parameter || (can(k) && !list.some((r, j) => j !== i && r?.count === list[i]?.count && r?.parameter === k)));
+  const repair = (list, i, params, can = () => true) => {
+    const r = list[i];
+    if (!list.some((x, j) => j !== i && x?.count === r.count && x?.parameter === r.parameter)) return;
+    const k = Object.keys(params).find((p) => can(p) && !list.some((x, j) => j !== i && x?.count === r.count && x?.parameter === p));
+    if (k) r.parameter = k;
+  };
+  const freeScaler = (list, counts, params, can = () => true) => {
+    for (const c of counts) for (const k of Object.keys(params)) if (can(k) && !list.some((r) => r?.count === c && r?.parameter === k)) return [c, k];
+    return null;
+  };
+
   function scalerEditor(box, api, mode, S, { counts, params }) {
     const list = () => sbArr(S(false)?.scaler);
     const write = (fn) => { const s = S(true); s.scaler = sbArr(s.scaler); fn(s.scaler); tidyScopes(api, mode); api.commit({ rerender: true }); };
@@ -539,8 +595,8 @@ export function createScenarioBuilder(deps) {
       const set = (k, v) => { const s = S(true); sbPut(s.scaler[i], k, v); tidyScopes(api, mode); api.commit(); };
       const random = Array.isArray(rule.range);
       box.append(sbEl('div', { className: 'sb-sentence' },
-        'For each', sbSelect(counts.map((c) => [c, SW_SCALER_COUNT[c]]), rule.count, (v) => set('count', v)),
-        sbSelect(Object.entries(params), rule.parameter, (v) => set('parameter', v)),
+        'For each', sbSelect(counts.map((c) => [c, SW_SCALER_COUNT[c]]), rule.count, (v) => { const s0 = S(true); s0.scaler[i].count = v; repair(s0.scaler, i, params); tidyScopes(api, mode); api.commit({ rerender: true }); }),
+        sbSelect(scalerParams(list(), i, params), rule.parameter, (v) => { set('parameter', v); api.rerender(); }),
         sbSelect(Object.entries(SW_OPERATION), rule.operation, (v) => set('operation', v)),
         sbSeg([['value', 'exactly'], ['range', 'a random']], random ? 'range' : 'value', (v) => {
           write((l) => { if (v === 'range') { l[i].range = [l[i].value ?? 1, l[i].value ?? 1]; delete l[i].value; } else { l[i].value = Array.isArray(l[i].range) ? l[i].range[0] : 1; delete l[i].range; } });
@@ -552,7 +608,8 @@ export function createScenarioBuilder(deps) {
         'or above', sbNum(rule.max, { int: false, width: '64px', placeholder: '—' }, (v) => set('max', v)),
         sbX(() => write((l) => l.splice(i, 1)))));
     });
-    box.append(sbBtn('+ Grow with the number of players', () => write((l) => l.push({ count: counts[0], parameter: Object.keys(params)[0], operation: 'additive', value: 0.5 }))));
+    const next = freeScaler(list(), counts, params);
+    if (next) box.append(sbBtn('+ Grow with the number of players', () => write((l) => l.push({ count: next[0], parameter: next[1], operation: 'additive', value: 0.5 }))));
   }
 
   function stepPlayers(body, api) {
@@ -563,9 +620,12 @@ export function createScenarioBuilder(deps) {
     // Holsters set but not turned on.
     const usesHolsters = scopesOf(api, mode).some((s) => sbIsObj(s?.holsters) && Object.keys(s.holsters).length);
     const src = api.doc.modes?.[mode]?.rules?.WeaponSource;
-    if (usesHolsters && !(Array.isArray(src) && src.includes('Holsters'))) {
-      body.append(sbEl('div', { className: 'sb-note warn' }, 'Starting weapons are set, but weapons come only from spawners, so nobody gets them. ',
-        sbBtn('Turn holsters on', () => { const s = secOf(api, mode); s.rules = sbIsObj(s.rules) ? s.rules : {}; s.rules.WeaponSource = ['Spawners', 'Holsters']; api.commit({ rerender: true }); }, { kind: '' })));
+    const holstersOn = (Array.isArray(src) ? src : scnRuleFor(mode, 'WeaponSource').def).includes('Holsters');
+    const turnOn = (label) => sbBtn(label, () => { const s = secOf(api, mode); s.rules = sbIsObj(s.rules) ? s.rules : {}; s.rules.WeaponSource = ['Spawners', 'Holsters']; api.commit({ rerender: true }); }, { kind: '' });
+    if (usesHolsters && !holstersOn) {
+      body.append(sbEl('div', { className: 'sb-note warn' }, 'Starting weapons are set, but weapons come only from spawners, so nobody gets them. ', turnOn('Turn holsters on')));
+    } else if (!holstersOn) {
+      body.append(sbEl('div', { className: 'sb-note' }, 'Weapons come only from spawners in this mode, so there are no starting weapons to choose. ', turnOn('Give players starting weapons')));
     }
 
     // Teams.
@@ -594,7 +654,8 @@ export function createScenarioBuilder(deps) {
       const S = () => s;
       const card = sbEl('div', { className: 'sb-item' }, sbEl('div', { className: 'sb-item-head' }, sbEl('b', {}, s.label || s.id),
         sbX(() => { const sec = secOf(api, mode); sec.scopes = sec.scopes.filter((x) => x !== s); tidyScopes(api, mode); api.commit({ rerender: true }); }, 'Remove this role')));
-      card.append(sbRow('Name on the button', sbText(s.label, { max: 32 }, (v) => { sbPut(s, 'label', v || undefined); api.commit(); })));
+      card.append(sbRow('Name on the button', sbText(s.label, { max: 32 }, (v) => { sbPut(s, 'label', v || undefined); api.commit(); }),
+        { help: 'What the role\'s button reads on each headset\'s card in the Manager.' }));
       card.append(sbRow('How many can hold it', sbNum(s.maxPlayers, { min: 1, placeholder: 'no limit', unit: teamMode && !s.team ? 'a team' : '' }, (v) => { sbPut(s, 'maxPlayers', v); api.commit(); })));
       if (teamMode) {
         card.append(sbRow('Which team', sbSeg([['', 'Each team has its own'], [1, 'Blue only'], [2, 'Orange only']], s.team ?? '', (v) => { sbPut(s, 'team', v === '' ? undefined : Number(v)); api.commit(); })));
@@ -635,7 +696,8 @@ export function createScenarioBuilder(deps) {
         const S = () => s;
         const card = sbEl('div', { className: 'sb-item' }, sbEl('div', { className: 'sb-item-head' }, sbEl('b', {}, `Player ${s.id}`),
           sbX(() => { const sec = secOf(api, mode); sec.scopes = sec.scopes.filter((x) => x !== s); tidyScopes(api, mode); api.commit({ rerender: true }); })));
-        card.append(sbRow('Name on the button', sbText(s.label, { max: 32, placeholder: `player${s.id}` }, (v) => { sbPut(s, 'label', v || undefined); api.commit(); })));
+        card.append(sbRow('Name on the button', sbText(s.label, { max: 32, placeholder: `player${s.id}` }, (v) => { sbPut(s, 'label', v || undefined); api.commit(); }),
+          { help: 'What the button reads on a headset\'s card in the Manager when it holds this slot\'s settings.' }));
         card.append(sbRow('Rename the player', sbText(s.name, { max: 32, placeholder: 'keep their own name' }, (v) => { sbPut(s, 'name', v || undefined); if (!v) delete s.applyNameAtMatchStart; api.commit(); })));
         if (s.name) card.append(sbRow('Rename again when the match starts', sbYesNo(s.applyNameAtMatchStart !== false, (v) => { sbPut(s, 'applyNameAtMatchStart', v ? undefined : false); api.commit(); }, { no: 'No, keep lobby renames', yes: 'Yes' })));
         card.append(sbRow('The match can\'t start without them', sbYesNo(s.required, (v) => { sbPut(s, 'required', v ? true : undefined); api.commit(); }, { no: 'No', yes: 'Yes' })));
@@ -650,31 +712,37 @@ export function createScenarioBuilder(deps) {
 
   // ---- step: bots ------------------------------------------------------------------------------
   function stepBots(body, api) {
-    head(body, 'Bots', 'How hard the bots are' + (modesOf(api).includes('Survival') ? ', and the waves they come in.' : '.'));
+    head(body, 'Bots', 'How hard the bots are' + (curMode(api) === 'Survival' ? ', and the waves they come in.' : '.'));
     const mode = modeBar(body, api);
     if (!mode) return;
     ruleList(body, api, mode, 'bots');
     body.append(sbEl('h4', {}, 'How strong they are'),
-      note('On top of the difficulty: 1 is normal, 0.1 to 10. For lobby bots, spawned bots and Survival\'s waves alike.'));
+      note(`On top of the difficulty: 1 is normal, from 0.1 to 10. For every bot: lobby bots, spawned bots${mode === 'Survival' ? ' and the waves' : ''} alike.`));
     sharedNote(body, api, 'bots', mode);
     const groups = mode === 'FreeForAll' ? ['all'] : ['all', 'team1', 'team2'];
     const cur = (g) => blockOf(api, 'bots', mode)?.settings?.[g] || {};
     const table = sbEl('div', { className: 'sb-table', style: `grid-template-columns:150px repeat(${groups.length}, minmax(80px, 1fr))` });
     table.append(sbEl('span', {}), ...groups.map((g) => sbEl('b', {}, mode === 'Survival' ? { all: 'Every bot', team1: 'On the players\' side', team2: 'The enemy' }[g] : SW_BOT_GROUP[g])));
+    // A team's empty box follows "Every bot", key by key, so it shows that value as it changes.
     for (const [k, w] of Object.entries(SW_BOT_PARAM)) {
       table.append(sbEl('span', { title: w.help }, w.label));
+      const followers = [];
       for (const g of groups) {
-        table.append(sbNum(cur(g)[k], { min: 0.1, max: 10, int: false, placeholder: g === 'all' ? '1' : 'as every bot', unit: '×' }, (v) => {
+        const cell = sbNum(cur(g)[k], { min: 0.1, max: 10, int: false, placeholder: g === 'all' ? '1' : String(cur('all')[k] ?? 1), unit: '×' }, (v) => {
           const b = ensureBlock(api, 'bots', mode);
           const next = { ...(b.settings[g] || {}) };
           sbPut(next, k, v);
           if (Object.keys(next).length) b.settings[g] = next; else delete b.settings[g];
           tidyBlocks(api, 'bots');
           api.commit();
-        }));
+          if (g === 'all') for (const f of followers) f.placeholder = String(v ?? 1);
+        });
+        if (g !== 'all') followers.push(cell.querySelector('input') || cell);
+        table.append(cell);
       }
     }
     body.append(table);
+    if (groups.length > 1) body.append(note('A box left empty on a side follows "Every bot".'));
     if (mode === 'Survival') wavesEditor(body, api, mode);
   }
 
@@ -709,12 +777,21 @@ export function createScenarioBuilder(deps) {
     body.append(sbEl('h5', {}, 'How they grow'));
     const SC = (create) => (create ? ensureW() : W());
     const list = sbArr(W()?.scaler);
+    // A rule scales a number the first wave sets (the guide): a wave's own kind decides which.
+    const baseW = W()?.base;
+    const canScale = (k) => {
+      if (!sbIsObj(baseW)) return true;
+      const bt = baseW.waveType || 'headCount';
+      if (k === 'enemies') return bt === 'headCount' && baseW.enemies !== undefined;
+      if (k === 'spawnBudget') return bt === 'distributed' && baseW.spawnBudget !== undefined;
+      return baseW[k] !== undefined || (kind === 'own' && (k === 'healthMultiplier' || k === 'bossHealthMultiplier'));
+    };
     list.forEach((rule, i) => {
       if (!sbIsObj(rule)) return;
       const set = (k, v) => { sbPut(ensureW().scaler[i], k, v); api.commit(); };
       const random = Array.isArray(rule.range);
-      body.append(sbEl('div', { className: 'sb-sentence' }, 'For each', sbSelect([['waves', SW_SCALER_COUNT.waves], ['allPlayers', SW_SCALER_COUNT.allPlayers]], rule.count, (v) => set('count', v)),
-        sbSelect(Object.entries(SW_SCALER_PARAM), rule.parameter, (v) => set('parameter', v)),
+      body.append(sbEl('div', { className: 'sb-sentence' }, 'For each', sbSelect([['waves', SW_SCALER_COUNT.waves], ['allPlayers', SW_SCALER_COUNT.allPlayers]], rule.count, (v) => { const l = ensureW().scaler; l[i].count = v; repair(l, i, SW_SCALER_PARAM, canScale); api.commit({ rerender: true }); }),
+        sbSelect(scalerParams(list, i, SW_SCALER_PARAM, canScale), rule.parameter, (v) => { set('parameter', v); api.rerender(); }),
         sbSelect(Object.entries(SW_OPERATION), rule.operation, (v) => set('operation', v)),
         sbSeg([['value', 'exactly'], ['range', 'a random']], random ? 'range' : 'value', (v) => {
           const r = ensureW().scaler[i];
@@ -728,14 +805,16 @@ export function createScenarioBuilder(deps) {
         'or above', sbNum(rule.max, { int: false, width: '64px', placeholder: '—' }, (v) => set('max', v)),
         sbX(() => { const w = ensureW(); w.scaler.splice(i, 1); if (!w.scaler.length) delete w.scaler; api.commit({ rerender: true }); })));
     });
-    body.append(sbBtn('+ Grow with each wave or player', () => { const w = SC(true); w.scaler = sbArr(w.scaler); w.scaler.push({ count: 'waves', parameter: w.base?.waveType === 'distributed' ? 'spawnBudget' : 'enemies', operation: 'additive', value: 1 }); api.commit({ rerender: true }); }));
+    const nextRule = freeScaler(list, ['waves', 'allPlayers'], SW_SCALER_PARAM, canScale);
+    if (nextRule) body.append(sbBtn('+ Grow with each wave or player', () => { const w = SC(true); w.scaler = sbArr(w.scaler); w.scaler.push({ count: nextRule[0], parameter: nextRule[1], operation: 'additive', value: 1 }); api.commit({ rerender: true }); }));
+    else if (!list.length) body.append(note('Give "Every wave" a number first: growth changes a number the first wave sets.', 'small'));
     // Numbered waves.
     body.append(sbEl('h5', {}, 'Waves of their own'), note('A wave written here replaces the numbers above for that wave only; the waves after it carry on from the growth.'));
     const numbered = sbIsObj(W()?.waves) ? W().waves : {};
     for (const n of Object.keys(numbered).sort((a, b) => Number(a) - Number(b))) {
       body.append(more(`wave-${n}`, `Wave ${n}`, (d) => {
         d.append(sbEl('div', { className: 'sb-item-head' }, sbBtn('Remove this wave', () => { const w = ensureW(); delete w.waves[n]; if (!Object.keys(w.waves).length) delete w.waves; api.commit({ rerender: true }); })));
-        waveEntry(d, api, () => W()?.waves?.[n], () => { const w = ensureW(); w.waves = sbIsObj(w.waves) ? w.waves : {}; w.waves[n] = sbIsObj(w.waves[n]) ? w.waves[n] : { waveType: 'headCount' }; return w.waves[n]; }, { own: kind === 'own', id: `w${n}` });
+        waveEntry(d, api, () => W()?.waves?.[n], () => { const w = ensureW(); w.waves = sbIsObj(w.waves) ? w.waves : {}; w.waves[n] = sbIsObj(w.waves[n]) ? w.waves[n] : { waveType: 'headCount' }; return w.waves[n]; }, { own: kind === 'own', id: `w${n}`, from: () => W()?.base });
       }, { open: bst.more.has(`wave-${n}`) }));
     }
     const nBox = sbEl('input', { type: 'number', min: 1, max: 1000, step: 1, placeholder: 'wave', style: 'width:80px' });
@@ -748,7 +827,9 @@ export function createScenarioBuilder(deps) {
       bst.more.add(`wave-${n}`);
       api.commit({ rerender: true });
     })));
-    body.append(more('bot-prices', 'Bot prices (for budgets)', (d) => {
+    const budgets = [W()?.base, ...Object.values(sbIsObj(W()?.waves) ? W().waves : {})].some((x) => x?.waveType === 'distributed');
+    if (budgets || sbIsObj(W()?.botTypeCost)) body.append(more('bot-prices', 'Bot prices (for budgets)', (d) => {
+      if (!budgets) d.append(note('No wave spends a budget now, so these prices are not used.', 'warn'));
       d.append(note('What one bot costs out of a wave\'s budget. Empty means the game\'s price, shown in grey.'));
       const grid = sbEl('div', { className: 'sb-grid' });
       for (const b of SCN_ARENA_BOTS) {
@@ -765,7 +846,7 @@ export function createScenarioBuilder(deps) {
   }
 
   /** One wave's numbers. `get()` reads it (or undefined), `make()` makes and returns it. */
-  function waveEntry(box, api, get, make, { base = false, own = false, id = base ? 'base' : 'n' } = {}) {
+  function waveEntry(box, api, get, make, { base = false, own = false, id = base ? 'base' : 'n', from = () => null } = {}) {
     const e = () => get() || {};
     const set = (k, v) => { sbPut(make(), k, v); api.commit(); };
     const type = e().waveType || 'headCount';
@@ -802,7 +883,13 @@ export function createScenarioBuilder(deps) {
       d.append(sbRow(SW_WAVE_KEY.bossHealthMultiplier.label, sbNum(e().bossHealthMultiplier, { min: 0.01, int: false, unit: '×', placeholder: '1' }, (v) => set('bossHealthMultiplier', v))));
       d.append(sbRow(SW_WAVE_KEY.behaviour.label, sbSelect(Object.entries(SW_WAVE_KEY.behaviour.options), e().behaviour, (v) => set('behaviour', v || undefined), { blank: base ? 'Each spawner\'s own' : 'As every wave' })));
       d.append(sbRow(SW_WAVE_KEY.position.label, positionEditor(api, e, make, { allowRoles: false }), { help: 'Away from the spawners, any kind the wave draws may come.' }));
-      d.append(sbRow(SW_WAVE_KEY.spawnsPerSpawner.label, sbNum(e().spawnsPerSpawner, { min: 0, max: 50, placeholder: own ? '0' : ph }, (v) => set('spawnsPerSpawner', v)), { help: SW_WAVE_KEY.spawnsPerSpawner.help }));
+      // Position and label come as a pair from whichever of the wave or the first wave writes one.
+      const at = e().position ?? from()?.position;
+      const away = at === 'random' || at === 'label';
+      if (!away || e().spawnsPerSpawner !== undefined) {
+        d.append(sbRow(SW_WAVE_KEY.spawnsPerSpawner.label, sbNum(e().spawnsPerSpawner, { min: 0, max: 50, placeholder: own ? '0' : ph }, (v) => set('spawnsPerSpawner', v)),
+          { help: SW_WAVE_KEY.spawnsPerSpawner.help, idle: away ? 'Not used: these bots appear away from the spawners.' : '' }));
+      }
       if (!base) d.append(sbRow(SW_WAVE_KEY.applyPlayerScaling.label, sbYesNo(e().applyPlayerScaling, (v) => set('applyPlayerScaling', v ? true : undefined), { no: 'No', yes: 'Yes' }), { help: SW_WAVE_KEY.applyPlayerScaling.help }));
     }));
   }
@@ -987,7 +1074,7 @@ export function createScenarioBuilder(deps) {
         : mode === 'CaptureTheFlag' || mode === 'Domination' ? 'To the killer and their team. Here the team score is the captures, so kill points count towards the target to win.'
           : 'To the killer and their team.' }));
       body.append(sbRow('A death', sbNum(S().scoring?.death, { min: -1000000, max: 1000000, placeholder: '0', width: '100px' }, (v) => write('death', v)),
-        { help: 'To the player who died and their team. Negative takes points away.' }));
+        { help: mode === 'FreeForAll' ? 'To the player who died. Negative takes points away.' : 'To the player who died and their team. Negative takes points away.' }));
       if (mode === 'Survival') {
         body.append(sbRow('A cleared wave', sbNum(S().scoring?.wave, { min: 0, max: 1000000, placeholder: '0', width: '100px' }, (v) => write('wave', v)),
           { help: 'To the players\' team, and to each player still alive.' }));
@@ -1823,10 +1910,12 @@ export function createScenarioBuilder(deps) {
     const d = api.doc;
     head(body, 'Events', 'When something happens in the match, and only if something is true, do something: show a message, give points, spawn bots, end the match. Start from a ready-made one, or write your own.');
     const list = sbArr(d.triggers);
-    body.append(more('recipes', `Ready-made events (${SW_RECIPES.length})`, (m) => {
-      for (const g of [...new Set(SW_RECIPES.map((r) => r.group))]) {
+    const fitting = SW_RECIPES.filter((r) => swRecipeFits(r, d, api.manager));
+    const others = SW_RECIPES.filter((r) => !fitting.includes(r));
+    const recipeList = (m, recipes) => {
+      for (const g of [...new Set(recipes.map((r) => r.group))]) {
         m.append(sbEl('h5', {}, g));
-        for (const r of SW_RECIPES.filter((x) => x.group === g)) {
+        for (const r of recipes.filter((x) => x.group === g)) {
           const fits = swRecipeFits(r, d, api.manager);
           const why = fits ? '' : r.since && api.manager < r.since ? 'Needs the newer Manager (About → More settings).'
             : r.ownsScoring ? `Only when every mode is ${r.modes.map((x) => SW_MODE_NAME[x]).join(', ')}.`
@@ -1841,6 +1930,10 @@ export function createScenarioBuilder(deps) {
             sbEl('div', {}, sbEl('b', {}, r.name), sbEl('small', {}, r.note), why ? sbEl('small', { className: 'warn' }, why) : ''), add));
         }
       }
+    };
+    body.append(more('recipes', `Ready-made events (${fitting.length})`, (m) => {
+      recipeList(m, fitting);
+      if (others.length) m.append(more('recipes-other', `Not for this scenario (${others.length})`, (o) => recipeList(o, others)));
     }, { open: bst.more.has('recipes') || !list.length }));
     body.append(sbEl('h4', {}, `Your events${list.length ? ` (${list.length})` : ''}`));
     if (!list.length) body.append(note('None yet. Add a ready-made one above, or write your own.'));
@@ -1921,7 +2014,7 @@ export function createScenarioBuilder(deps) {
       for (const step of ['match', 'weapons', 'bots']) {
         for (const id of swRulesFor(step, mode)) {
           if (!bst.all && !setIn(id)) continue;
-          body.append(ruleRow(api, mode, id, { compact: true }));
+          body.append(ruleRow(api, mode, id, { compact: true, idle: swRuleIdle(mode, id, sec) }));
           shown++;
         }
       }

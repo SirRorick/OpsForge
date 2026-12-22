@@ -438,6 +438,14 @@ a map, so they have a tab of their own.
     **Game default**. One you have changed says **Host can change** (the
     person running the match can still change it in the lobby) or **Fixed**
     (greyed out there); click it to switch, ↺ puts the default back.
+    What a step shows follows the other settings: starting weapons only when
+    players carry holsters, bot prices only with waves bought from a budget,
+    a growth rule only for a number the first wave sets. A setting that would
+    make no difference as the rest stands (a wait to come back when everyone
+    has one life, a score target when only events end the match, holster
+    rules while weapons come only from spawners, the settings of a weapon
+    nobody can get) is filed under **Doing nothing right now** with the
+    reason, and moves back as soon as it counts again.
   - **Events** start from a ready-made list (a welcome, half time, a kill
     streak called out, the flag carrier shown through walls, end after a wave,
     points for crates, a VIP bounty…) or are written from scratch: when
@@ -453,7 +461,7 @@ a map, so they have a tab of their own.
     flashes, impacts, hits, explosions, rockets, every gun and piece of gear
     part by part, the pickup holograms and the kill confirm. Start blank or
     from Ember, Neon grid or Frost. **Look** says who wears which: the whole
-    scenario, a team, a player, a tag or a skin. Every setting is in plain
+    scenario, a team, a role, a player slot or a skin. Every setting is in plain
     words, and the ones that would make no difference to a layer as it stands
     are set apart with the reason. Each change shows on the bench straight
     away: an effect on a loop, close up or at 1, 5 or 15 m, at full, a quarter
@@ -462,8 +470,8 @@ a map, so they have a tab of their own.
     either hologram.
   - **Try it ▶** plays the scenario on this map in first person, with lobby
     bots, from the lobby to the result: rules, scoring, rounds, waves and
-    triggers as the guide describes them, effects in each player's theme, and a
-    log of what each trigger did. Bot strength and some timings are OpsForge's
+    events as the guide describes them, effects in each player's theme, and a
+    log of what each event did. Bot strength and some timings are OpsForge's
     stand-ins, not the game's numbers. Arrows or WASD walk, the mouse looks and
     shoots, <kbd>R</kbd> reloads, <kbd>E</kbd> grabs, <kbd>Q</kbd> drops,
     <kbd>1</kbd>–<kbd>9</kbd> switch, <kbd>Tab</kbd> shows scores, <kbd>Esc</kbd>

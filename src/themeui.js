@@ -25,9 +25,9 @@ import {
 import { checkTheme, thByteLength } from './themecheck.js';
 import { thSpriteMask, thShapeCoverage } from './themesdf.js';
 import { tsPatternCanvas } from './themestage.js';
-import { SCN_MODE_IDS } from './scenarioschema.js';
-import { SW_MODE_NAME } from './scenariowords.js';
-import { TW_GROUPS, TW_KEY, TW_SPRITE_KEY, TW_SHAPE_WORDS, TW_CURVES, TW_CURVE_NONE, twCurvePreset, twIdle, twSpriteIdle } from './themewords.js';
+import { SCN_MODE_IDS, SCN_MANAGER_LATEST } from './scenarioschema.js';
+import { SW_MODE_NAME, SW_TEAM_NAME } from './scenariowords.js';
+import { TW_GROUPS, TW_KEY, TW_SPRITE_KEY, TW_SHAPE_WORDS, TW_CURVES, TW_CURVE_NONE, twCurvePreset, twIdle, twSpriteIdle, twVariant, twLayerSays, TW_SHAPE_OPS, TW_PRIMITIVE, TW_PART_KEY } from './themewords.js';
 import { THEME_STARTERS, tuFreeName } from './themestarters.js';
 
 const tuIsObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -110,7 +110,10 @@ export function renderThemesSection(body, api, ctx) {
   const tidy = () => { if (Object.keys(themes).length) d.themes = themes; else delete d.themes; };
 
   body.append(tuEl('h3', {}, 'Themes'),
-    tuEl('p', { className: 'hint' }, 'A theme restyles the match\'s effects (deaths, tracers, muzzle flashes, impacts, hits, explosions, rockets) and the guns\' and gear\'s surfaces. It lives in this scenario under its name; Look says who wears it. Each theme is at most 64 KB. Themes came with Manager 1.7.22015: an older Manager refuses the file.'));
+    tuEl('p', { className: 'hint' }, 'A theme restyles the effects (deaths, tracers, muzzle flashes, impacts, hits, explosions, rockets) and how the guns and gear look. Make one here; the Look step says who wears it.'));
+  if (api.manager < SCN_MANAGER_LATEST) {
+    body.append(tuEl('p', { className: 'hint bad' }, 'This scenario is for the earlier Manager (About → More settings), which refuses any file with a theme in it.'));
+  }
 
   const bar = tuEl('div', { className: 'tu-themes' });
   for (const n of names) {
@@ -223,7 +226,7 @@ function tuEffects(pane, theme, checked, sel, commit, ctx) {
       grid.append(tuEl('button', { type: 'button', className: 'tu-fx' + (sel.effect === k ? ' on' : '') + (has ? ' set' : ''),
         title: TH_EFFECTS[e].plays,
         onclick: () => { sel.effect = k; sel.layer = 0; commit(true); ctx.preview('effect', e, v); } },
-      tuEl('b', {}, v ? `${TH_EFFECTS[e].label} · ${v}` : TH_EFFECTS[e].label),
+      tuEl('b', {}, v ? `${TH_EFFECTS[e].label} · ${twVariant(e, v)}` : TH_EFFECTS[e].label),
       tuEl('small', {}, has ? `${effects[k].layers?.length || 0} layer${effects[k].layers?.length === 1 ? '' : 's'}${b?.thinned ? ' · over budget' : ''}` : 'the game\'s own')));
     }
   }
@@ -233,16 +236,17 @@ function tuEffects(pane, theme, checked, sel, commit, ctx) {
   const def = TH_EFFECTS[base];
   if (!def) return;
   ctx.focus?.(sel.effect, sel.layer >= 0 ? sel.layer : null);
-  pane.append(tuEl('h4', {}, `${def.label}${variant ? ` · ${variant}` : ''}`), tuEl('p', { className: 'hint' }, `${def.plays} ${def.job} Team colour: ${def.team}.`),
+  pane.append(tuEl('h4', {}, `${def.label}${variant ? ` · ${twVariant(base, variant)}` : ''}`), tuEl('p', { className: 'hint' }, `${def.plays} ${def.job} "team" is the colour of ${def.team}.`),
     tuEl('p', { className: 'hint' }, `Tip: ${TH_EFFECT_TIPS[base]}`));
   if (def.variants.length && !variant) {
-    pane.append(tuEl('div', { className: 'scn-actions' }, tuEl('span', { className: 'hint' }, 'Its own look for one case: '),
+    pane.append(tuEl('div', { className: 'scn-actions' }, tuEl('span', { className: 'hint' }, 'A look of its own for: '),
       ...def.variants.map((v) => tuEl('button', { type: 'button', className: 'btn ghost', onclick: () => {
         const k = `${base}.${v}`;
         effects[k] ||= { layers: JSON.parse(JSON.stringify(effects[base]?.layers || [])) };
         theme.effects = effects; sel.effect = k; commit(true); ctx.preview('effect', base, v);
-      } }, v))));
+      } }, twVariant(base, v)))));
   }
+  if (variant) pane.append(tuEl('p', { className: 'hint' }, `Only for ${twVariant(base, variant)}; everything else keeps the ${def.label.toLowerCase()} above.`));
   const fx = effects[sel.effect];
   if (!tuIsObj(fx)) {
     pane.append(tuEl('button', { type: 'button', className: 'btn', onclick: () => {
@@ -255,8 +259,11 @@ function tuEffects(pane, theme, checked, sel, commit, ctx) {
   const res = checked.effects[sel.effect];
   if (res?.budget) {
     const b = res.budget;
-    pane.append(tuEl('div', { className: 'ts-bar' + (b.particles > b.of ? ' over' : '') }, tuEl('span', {}, 'Particles'), tuEl('i', { style: `--w:${Math.min(100, (b.particles / b.of) * 100)}%` }), tuEl('b', {}, `${Math.round(b.particles)} / ${b.of}`)),
-      tuEl('div', { className: 'ts-bar' + (b.area > b.areaOf ? ' over' : '') }, tuEl('span', {}, 'Area m²'), tuEl('i', { style: `--w:${Math.min(100, (b.area / b.areaOf) * 100)}%` }), tuEl('b', {}, `${b.area.toFixed(2)} / ${b.areaOf}`)));
+    pane.append(tuEl('div', { className: 'ts-bar' + (b.particles > b.of ? ' over' : ''), title: 'Particles each time it plays, of the most the game draws' }, tuEl('span', {}, 'Particles'), tuEl('i', { style: `--w:${Math.min(100, (b.particles / b.of) * 100)}%` }), tuEl('b', {}, `${Math.round(b.particles)} of ${b.of}`)),
+      tuEl('div', { className: 'ts-bar' + (b.area > b.areaOf ? ' over' : ''), title: 'All its particles\' sizes added up, in square metres, of the most the game draws' }, tuEl('span', {}, 'Size, all told'), tuEl('i', { style: `--w:${Math.min(100, (b.area / b.areaOf) * 100)}%` }), tuEl('b', {}, `${b.area.toFixed(1)} of ${b.areaOf} m²`)),
+      tuEl('p', { className: 'hint' + (b.particles > b.of || b.area > b.areaOf ? ' bad' : '') }, b.particles > b.of || b.area > b.areaOf
+        ? 'Over the most the game draws for this effect: it thins every layer out to fit, so it will look sparser than here.'
+        : 'How much this effect draws each time, against the most the game allows it.'));
   }
   pane.append(tuEl('p', { className: 'hint' }, 'An effect is layers drawn together, each a batch of particles. Open a layer to change it: the bench plays it again after every change, and "Only layer n" over the picture plays that layer alone.'));
   const layers = Array.isArray(fx.layers) ? fx.layers : (fx.layers = []);
@@ -271,7 +278,7 @@ function tuEffects(pane, theme, checked, sel, commit, ctx) {
       tuEl('button', { type: 'button', className: 'tu-tw', onclick: () => { sel.layer = open ? -1 : i; commit(true); } }, open ? '▾' : '▸'),
       resolved ? tuMaskCanvas(resolved.sprite, checked.shapes, 28) : '',
       tuEl('b', { onclick: () => { sel.layer = open ? -1 : i; commit(true); }, style: 'cursor:pointer' }, `${i + 1}. ${L.name || (L.template ? tuTemplateWords(L.template) : 'layer')}`),
-      tuEl('small', {}, resolved ? tuLayerSays(resolved) : ''),
+      tuEl('small', {}, resolved ? twLayerSays(resolved) : ''),
       tuEl('label', { className: 'sw', title: 'Off switches the layer off without deleting it' }, tuEl('input', { type: 'checkbox', checked: L.enabled !== false, onchange: (e) => { tuPut(L, 'enabled', e.target.checked ? undefined : false); commit(true); } }), 'on'),
       tuEl('span', { className: 'scn-move' },
         tuEl('button', { type: 'button', title: 'Draw earlier (underneath)', onclick: () => { if (i > 0) { [layers[i - 1], layers[i]] = [layers[i], layers[i - 1]]; sel.layer = i - 1; commit(true); } } }, '↑'),
@@ -294,12 +301,6 @@ function tuEffects(pane, theme, checked, sel, commit, ctx) {
 }
 
 const tuTemplateWords = (t) => String(t).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
-const tuRangeWords = (r, unit) => (Array.isArray(r) ? (r[0] === r[1] ? `${r[0]}` : `${r[0]}–${r[1]}`) : `${r}`) + unit;
-/** One line for a layer: how many, what shape, for how long. */
-function tuLayerSays(L) {
-  const n = L.travel ? '1 bolt' : `${L.count}${L.rate ? ` + ${L.rate} a second` : ''}${L.bursts?.length ? ` + ${L.bursts.length} burst${L.bursts.length === 1 ? '' : 's'}` : ''}`;
-  return `${n} · ${TW_SHAPE_WORDS[L.sprite.shape] || L.sprite.shape} · ${tuRangeWords(L.size, ' m')} · ${L.travel ? 'flies to the hit' : tuRangeWords(L.lifetime, ' s')}${L.blend === 'solid' ? ' · solid' : ''}`;
-}
 
 /**
  * A colour: a swatch and a box for team, #RRGGBB or a palette name. `unset`
@@ -575,7 +576,7 @@ function tuSpriteBox(L, R, tmpl, checked, commit, idle) {
 // ---- shapes ----------------------------------------------------------------------
 
 function tuShapes(pane, theme, checked, sel, commit) {
-  pane.append(tuEl('p', { className: 'hint' }, `Draw your own sprite shapes on a −1…1 canvas from parts, in order: add joins, cut removes, keep leaves only the overlap; mirror copies across the middle; smooth rounds the joins. Up to ${TH_LIMITS.shapes} shapes; a shape no layer or pattern uses is left out by the game.`));
+  pane.append(tuEl('p', { className: 'hint' }, `Draw your own particle shapes from simple parts, one after another: each part adds to the shape, cuts out of it, or keeps only where they overlap. Up to ${TH_LIMITS.shapes} shapes. Use one in a layer's Shape, or in a pattern; one nobody uses is left out by the game.`));
   const shapes = tuIsObj(theme.shapes) ? theme.shapes : {};
   const tidy = () => { if (Object.keys(shapes).length) theme.shapes = shapes; else delete theme.shapes; };
   const names = Object.keys(shapes);
@@ -609,8 +610,8 @@ function tuShapes(pane, theme, checked, sel, commit) {
   const small = tuMaskCanvas({ shape: sel.shape, softness: 0.2 }, { [sel.shape]: s }, 16);
   small.style.width = '16px';
   pane.append(tuEl('div', { className: 'tu-shape' },
-    tuEl('div', {}, big, tuEl('div', { className: 'hint' }, small, ' at 15 m'),
-      cov ? tuEl('div', { className: 'hint' + (cov.fraction < 0.02 || cov.fraction > 0.9 || cov.edge ? ' bad' : '') }, `Covers ${Math.round(cov.fraction * 100)}% of the sprite${cov.edge ? ', and reaches past ±0.92' : ''}.`) : ''),
+    tuEl('div', {}, big, tuEl('div', { className: 'hint' }, small, ' from 15 m away'),
+      cov ? tuEl('div', { className: 'hint' + (cov.fraction < 0.02 || cov.fraction > 0.9 || cov.edge ? ' bad' : '') }, `Fills ${Math.round(cov.fraction * 100)}% of the particle${cov.edge ? ', and runs into its edge, so it will look cut off' : ''}.${cov.fraction < 0.02 ? ' Too little to see from any distance.' : cov.fraction > 0.9 ? ' Nearly a plain square.' : ''}`) : ''),
     tuEl('div', { className: 'tu-parts' },
       tuEl('label', { className: 'scn-f' }, tuEl('span', {}, 'Name'), nb),
       ...parts.map((p, i) => tuPartRow(p, i, parts, commit)),
@@ -623,8 +624,8 @@ function tuPartRow(p, i, parts, commit) {
   const prim = p[op];
   const def = TH_PRIMITIVES[prim] || TH_PRIMITIVES.circle;
   const row = tuEl('div', { className: 'tu-part' });
-  row.append(tuSelect(TH_SHAPE_OPS, op, (v) => { const pr = p[op]; delete p[op]; p[v] = pr; commit(true); }),
-    tuSelect(Object.keys(TH_PRIMITIVES), prim, (v) => {
+  row.append(tuSelect(TH_SHAPE_OPS.map((o) => [o, i === 0 && o !== 'add' ? `${TW_SHAPE_OPS[o]} (as the first part, leaves nothing)` : TW_SHAPE_OPS[o]]), op, (v) => { const pr = p[op]; delete p[op]; p[v] = pr; commit(true); }),
+    tuSelect(Object.keys(TH_PRIMITIVES).map((k) => [k, TW_PRIMITIVE[k] || k]), prim, (v) => {
       const keep = { [op]: v };
       const nd = TH_PRIMITIVES[v];
       if (nd.needs.includes('size')) keep.size = p.size ?? 0.4;
@@ -638,22 +639,25 @@ function tuPartRow(p, i, parts, commit) {
   const num = (k, range, int) => {
     const i = tuEl('input', { type: 'number', step: int ? 1 : 0.02, min: range?.[0], max: range?.[1], value: p[k] ?? '', placeholder: TH_PART_DEFAULTS[k] ?? '', style: 'width:64px' });
     i.oninput = () => { tuPut(p, k, tuNum(i.value, int)); commit(); };
-    return tuEl('label', { className: 'scn-f inline' }, tuEl('span', {}, k), i);
+    return tuEl('label', { className: 'scn-f inline', title: TW_PART_KEY[k]?.[1] || '' }, tuEl('span', {}, TW_PART_KEY[k]?.[0] || k), i);
   };
   const pair = (k) => {
     const i = tuEl('input', { type: 'text', value: tuFmt(p[k]), placeholder: k === 'size' ? '0.4 or [w, h]' : '[x, y]', style: 'width:90px' });
     i.oninput = () => { const s = i.value.trim(); if (!s) { tuPut(p, k, undefined); commit(); return; } try { p[k] = JSON.parse(s); i.classList.remove('bad'); commit(); } catch { i.classList.add('bad'); } };
-    return tuEl('label', { className: 'scn-f inline' }, tuEl('span', {}, k), i);
+    return tuEl('label', { className: 'scn-f inline', title: TW_PART_KEY[k]?.[1] || '' }, tuEl('span', {}, TW_PART_KEY[k]?.[0] || k), i);
   };
-  if (!def.free) row.append(pair('size'), pair('at'), num('rotate', [-360, 360]));
+  // A round part looks the same turned any way, and the first part has nothing before it to
+  // blend into: those boxes are left out unless they already hold a value.
+  const round = (prim === 'circle' || prim === 'ring') && !(Array.isArray(p.size) && Number(p.size[0]) !== Number(p.size[1]));
+  if (!def.free) row.append(pair('size'), pair('at'), ...(round && p.rotate === undefined ? [] : [num('rotate', [-360, 360])]));
   for (const k of def.needs) if (k === 'from' || k === 'to' || k === 'vertices') row.append(pair(k));
   for (const k of def.own) row.append(num(k, TH_PART_RANGES[k], k === 'sides' || k === 'points'));
-  row.append(num('smooth', TH_PART_RANGES.smooth),
-    tuEl('label', { className: 'sw' }, tuEl('input', { type: 'checkbox', checked: p.mirror === true, onchange: (e) => { tuPut(p, 'mirror', e.target.checked ? true : undefined); commit(); } }), 'mirror'),
+  row.append(i > 0 || p.smooth !== undefined ? num('smooth', TH_PART_RANGES.smooth) : '',
+    tuEl('label', { className: 'sw', title: 'A copy of this part flipped across the middle, left to right' }, tuEl('input', { type: 'checkbox', checked: p.mirror === true, onchange: (e) => { tuPut(p, 'mirror', e.target.checked ? true : undefined); commit(); } }), 'Mirror'),
     tuEl('span', { className: 'scn-move' },
-      tuEl('button', { type: 'button', onclick: () => { if (i > 0) { [parts[i - 1], parts[i]] = [parts[i], parts[i - 1]]; commit(true); } } }, '↑'),
-      tuEl('button', { type: 'button', onclick: () => { if (i < parts.length - 1) { [parts[i + 1], parts[i]] = [parts[i], parts[i + 1]]; commit(true); } } }, '↓')),
-    tuEl('button', { type: 'button', className: 'scn-x', onclick: () => { parts.splice(i, 1); commit(true); } }, '×'));
+      tuEl('button', { type: 'button', title: 'Earlier', onclick: () => { if (i > 0) { [parts[i - 1], parts[i]] = [parts[i], parts[i - 1]]; commit(true); } } }, '↑'),
+      tuEl('button', { type: 'button', title: 'Later', onclick: () => { if (i < parts.length - 1) { [parts[i + 1], parts[i]] = [parts[i], parts[i + 1]]; commit(true); } } }, '↓')),
+    tuEl('button', { type: 'button', className: 'scn-x', title: 'Remove this part', onclick: () => { parts.splice(i, 1); commit(true); } }, '×'));
   return row;
 }
 
@@ -859,7 +863,7 @@ function tuSurfaces(pane, theme, checked, sel, commit, ctx) {
   more.append(row('Outline strength', tuSlider(blk.edge_amount, { min: 0, max: 0.8, step: 0.05 }, 0.4, (v) => { tuPut(blk, 'edge_amount', v); save(); }), 'The player\'s own gun is in view all match: keep it low.', blk.edge || baseBlk?.edge ? null : 'Only with an outline glow colour.'));
   if (!gear) {
     more.append(row('Colour grade', tuColourInput(blk.tint, (v) => { tuPut(blk, 'tint', v); save(); }, { unset: { from: sameAs, value: baseBlk?.tint }, palette: pal }), 'Multiplied over the whole gun, last: a grade, not a finish.'));
-    more.append(row('Grade strength', tuSlider(blk.tint_amount, { min: 0, max: 0.8, step: 0.05 }, 0.5, (v) => { tuPut(blk, 'tint_amount', v); save(); }), '', blk.tint || baseBlk?.tint ? null : 'Only with a colour grade.'));
+    more.append(row('Grade strength', tuSlider(blk.tint_amount, { min: 0, max: 0.8, step: 0.05 }, 0.5, (v) => { tuPut(blk, 'tint_amount', v); save(); }), 'How strongly the grade shows.', blk.tint || baseBlk?.tint ? null : 'Only with a colour grade.'));
     const ctr = tuIsObj(blk.counter) ? blk.counter : {};
     const w = () => { if (Object.keys(ctr).length) blk.counter = ctr; else delete blk.counter; save(); };
     more.append(row('Ammo counter numbers', tuColourInput(ctr.digits, (v) => { tuPut(ctr, 'digits', v); w(); }, { unset: { from: sameAs, value: baseBlk?.counter?.digits }, palette: pal }), 'Lightened by the game when too dark to read. The empty counter\'s red is always the game\'s.'),
@@ -901,43 +905,59 @@ export function renderLookSection(body, api, ctx) {
     return wrap;
   };
   body.append(tuEl('h3', {}, 'Look'),
-    tuEl('p', { className: 'hint' }, 'Who is drawn in which theme. A player\'s effects follow the first that applies: their skin\'s theme, then their tag\'s or slot\'s, then their team\'s, then the scenario\'s. Nobody\'s theme reaches the gun another player holds: a gun is drawn in its holder\'s theme.'),
-    tuEl('p', { className: 'hint' }, 'A theme from another scenario is named "scenario id/theme name"; the Manager finds it only when that scenario is in its library at session start, and blocks the match otherwise.'));
-  body.append(tuEl('label', { className: 'scn-f' }, tuEl('span', {}, 'Scenario theme'), pick(d.theme, (v) => { tuPut(d, 'theme', v); api.commit(); }, '(the game\'s own look)'),
-    tuEl('small', {}, 'Everyone, unless something below says otherwise.')));
+    tuEl('p', { className: 'hint' }, 'Who is drawn in which theme. Each player gets the first that applies: their skin\'s, then their role\'s or player slot\'s, then their team\'s, then the scenario\'s. A gun is always drawn in its holder\'s theme.'));
+  if (api.manager < SCN_MANAGER_LATEST) body.append(tuEl('p', { className: 'hint bad' }, 'This scenario is for the earlier Manager (About → More settings), which refuses any file that gives out a theme.'));
+  const anySet = d.theme !== undefined || (Array.isArray(d.skinThemes) && d.skinThemes.length)
+    || Object.values(tuIsObj(d.modes) ? d.modes : {}).some((sec) => Array.isArray(sec?.scopes) && sec.scopes.some((x) => x?.theme !== undefined));
+  let host = body;
+  if (!names.length && !anySet) {
+    body.append(tuEl('p', { className: 'hint' }, 'No themes in this scenario yet: make one in Themes, then come back to say who wears it.'),
+      tuEl('button', { type: 'button', className: 'btn', onclick: () => api.go?.('themes') }, 'Go to Themes'));
+    host = tuEl('details', { className: 'sb-more' }, tuEl('summary', {}, 'Or use a theme from another scenario'));
+    body.append(host);
+  }
+  host.append(tuEl('p', { className: 'hint' }, 'A theme from another scenario is written "scenario id/theme name". The Manager finds it only when that scenario is in its library when the session starts, and holds the match otherwise.'));
+  const themeWord = (v) => (v ? `"${v}"` : 'the game\'s own look');
+  host.append(tuEl('label', { className: 'scn-f' }, tuEl('span', {}, 'Everyone'), pick(d.theme, (v) => { tuPut(d, 'theme', v); api.commit({ rerender: true }); }, 'Game default: the game\'s own look'),
+    tuEl('small', {}, 'The scenario\'s theme, unless something below says otherwise.')));
   const modes = tuIsObj(d.modes) ? Object.keys(d.modes).filter((m) => SCN_MODE_IDS.includes(m)) : [];
   for (const m of modes) {
     const sec = d.modes[m];
     const scopes = Array.isArray(sec.scopes) ? sec.scopes : [];
-    body.append(tuEl('h4', {}, SW_MODE_NAME[m] || m));
+    const people = scopes.filter((x) => tuIsObj(x) && x.scopeType !== 'team');
+    if (m === 'FreeForAll' && !people.length) continue;
+    host.append(tuEl('h4', {}, SW_MODE_NAME[m] || m));
     const ensure = (type, id) => {
       let s = scopes.find((x) => x?.scopeType === type && x?.id === id);
       if (!s) { s = { scopeType: type, id }; scopes.push(s); sec.scopes = scopes; }
       return s;
     };
+    const teamTheme = {};
     if (m !== 'FreeForAll') {
       for (const t of (m === 'Survival' ? [1] : [1, 2])) {
         const s = scopes.find((x) => x?.scopeType === 'team' && x?.id === t);
-        body.append(tuEl('label', { className: 'scn-f' }, tuEl('span', {}, `Team ${t}${m === 'Survival' ? '' : t === 1 ? ' (Blue)' : ' (Orange)'}`),
-          pick(s?.theme, (v) => { const sc = ensure('team', t); tuPut(sc, 'theme', v); if (Object.keys(sc).length === 2 && !v) { scopes.splice(scopes.indexOf(sc), 1); if (!scopes.length) delete sec.scopes; } api.commit(); }, '(the scenario\'s)')));
+        teamTheme[t] = s?.theme;
+        host.append(tuEl('label', { className: 'scn-f' }, tuEl('span', {}, m === 'Survival' ? 'Every player' : SW_TEAM_NAME[t]),
+          pick(s?.theme, (v) => { const sc = ensure('team', t); tuPut(sc, 'theme', v); if (Object.keys(sc).length === 2 && !v) { scopes.splice(scopes.indexOf(sc), 1); if (!scopes.length) delete sec.scopes; } api.commit({ rerender: true }); }, `Same as everyone: ${themeWord(d.theme)}`)));
       }
     }
-    for (const s of scopes) {
-      if (!tuIsObj(s) || s.scopeType === 'team') continue;
-      body.append(tuEl('label', { className: 'scn-f' }, tuEl('span', {}, s.scopeType === 'player' ? `Player slot ${s.id}` : `Tag "${s.id}"`),
-        pick(s.theme, (v) => { tuPut(s, 'theme', v); api.commit(); }, '(their team\'s)')));
+    for (const s of people) {
+      const label = s.scopeType === 'player' ? `Player ${s.id}` : `Role "${s.label || s.id}"`;
+      const team = m === 'FreeForAll' ? null : s.team ? teamTheme[s.team] : null;
+      const unset = m === 'FreeForAll' ? `Same as everyone: ${themeWord(d.theme)}` : m === 'Survival' ? `Same as every player: ${themeWord(teamTheme[1] ?? d.theme)}` : s.team ? `Same as the ${SW_TEAM_NAME[s.team].toLowerCase()}: ${themeWord(team ?? d.theme)}` : 'Same as their team';
+      host.append(tuEl('label', { className: 'scn-f' }, tuEl('span', {}, label), pick(s.theme, (v) => { tuPut(s, 'theme', v); api.commit({ rerender: true }); }, unset)));
     }
-    body.append(tuEl('small', { className: 'hint' }, 'Tags come from the roles in Teams and players.'));
+    if (!people.length && m !== 'Survival') host.append(tuEl('small', { className: 'hint' }, 'A role or a player slot (Teams and players) can wear a theme of its own too.'));
   }
-  body.append(tuEl('h4', {}, 'By skin'), tuEl('p', { className: 'hint' }, 'A player wearing this skin (its mod.io id) is drawn in this theme, whatever else applies.'));
+  host.append(tuEl('h4', {}, 'By skin'), tuEl('p', { className: 'hint' }, 'Anyone wearing this skin (give its mod.io id) is drawn in this theme, whatever else applies.'));
   const list = Array.isArray(d.skinThemes) ? d.skinThemes : [];
   list.forEach((e, i) => {
     if (!tuIsObj(e)) return;
     const id = tuEl('input', { type: 'text', value: e.skin ?? '', placeholder: 'mod.io id', style: 'width:110px' });
     id.oninput = () => { const v = id.value.trim(); tuPut(e, 'skin', /^\d+$/.test(v) ? Number(v) : v || undefined); api.commit(); };
-    body.append(tuEl('div', { className: 'tu-row' }, id, pick(e.theme, (v) => { tuPut(e, 'theme', v); api.commit(); }, 'theme…'),
-      tuEl('button', { type: 'button', className: 'scn-x', onclick: () => { list.splice(i, 1); if (!list.length) delete d.skinThemes; api.commit({ rerender: true }); } }, '×')));
+    host.append(tuEl('div', { className: 'tu-row' }, id, pick(e.theme, (v) => { tuPut(e, 'theme', v); api.commit(); }, 'Choose a theme…'),
+      tuEl('button', { type: 'button', className: 'scn-x', title: 'Remove', onclick: () => { list.splice(i, 1); if (!list.length) delete d.skinThemes; api.commit({ rerender: true }); } }, '×')));
   });
-  body.append(tuEl('button', { type: 'button', className: 'btn ghost', onclick: () => { list.push({ skin: '', theme: names[0] || '' }); d.skinThemes = list; api.commit({ rerender: true }); } }, '+ Skin'));
+  host.append(tuEl('button', { type: 'button', className: 'btn ghost', onclick: () => { list.push({ skin: '', theme: names[0] || '' }); d.skinThemes = list; api.commit({ rerender: true }); } }, '+ A skin'));
   void ctx;
 }

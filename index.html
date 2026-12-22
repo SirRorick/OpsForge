@@ -724,6 +724,8 @@ html.previewing.studio #stage{grid-column:1/-1;grid-row:1/-1}
 .sb-row.set .sb-lab b::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin:0 6px 1px 0}
 .sb-lab small{color:var(--dim);line-height:1.4;font-size:11px}
 .sb-lab small.sb-lobby{color:var(--faint);font-size:10.5px}
+.sb-row.idle .sb-lab small:not(.sb-lobby){color:#d9a400}
+.sb-row.idle .sb-lab b,.sb-row.idle .sb-ctl{opacity:.7}
 .sb-ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}
 .sb-ctl>input[type=text],.sb-ctl>textarea{width:100%;max-width:440px}
 .sb-ctl select{max-width:100%}
