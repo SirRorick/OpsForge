@@ -471,8 +471,13 @@ a map, so they have a tab of their own.
   - **Try it ▶** plays the scenario on this map in first person, with lobby
     bots, from the lobby to the result: rules, scoring, rounds, waves and
     events as the guide describes them, effects in each player's theme, and a
-    log of what each event did. Bot strength and some timings are OpsForge's
-    stand-ins, not the game's numbers. Arrows or WASD walk, the mouse looks and
+    log of what each event did. Bots walk the map's bot grid and go round
+    anything solid in it, run to get somewhere and walk while they fight, see
+    what is ahead of them (and whoever shot them), turn to face you before they
+    fire, and shoot only where they can see. Their stride is OpsForge's own,
+    fitted to each bot's model, since the models carry no animation. Bot
+    strength, speed, reactions and some timings are OpsForge's stand-ins, not
+    the game's numbers. Arrows or WASD walk, the mouse looks and
     shoots, <kbd>R</kbd> reloads, <kbd>E</kbd> grabs, <kbd>Q</kbd> drops,
     <kbd>1</kbd>–<kbd>9</kbd> switch, <kbd>Tab</kbd> shows scores, <kbd>Esc</kbd>
     comes back.

@@ -4,12 +4,14 @@
 // The first-person preview with a match round it: the scenario engine runs the
 // rules, triggers, scoring, rounds and waves (scenarioengine.js), and this is
 // the world it acts on. You hold a gun and shoot; pick up what the weapon
-// spawners hand out; lobby bots and NPCs walk the map's bot grid and shoot
-// back; crates break and barrels blow; walking into a wall starts the game's
+// spawners hand out; lobby bots and NPCs walk the map's bot grid, round what
+// is solid in it, with a stride of OpsForge's own, and shoot back along a
+// clear line; crates break and barrels blow; walking into a wall starts the game's
 // penalty; capture flags and domination points score. Effects are drawn in
 // whoever's theme the scenario gives them.
 //
-// It is a test bench, not the game. Bot behaviour, bot damage and health,
+// It is a test bench, not the game. Bot behaviour (sight, turning, reaction,
+// pace), bot damage and health,
 // reload time, crate and barrel numbers, the capture time and the domination
 // tick are OpsForge's stand-ins (PT_* below), and a mounted minigun, the
 // shield and the throwables are simplified. What it does exactly is what the
@@ -53,6 +55,18 @@ const PT_RANGE = 120;
 const PT_MAX_SLOTS = 10;
 const PT_EYE = 1.62;
 const PT_TEAM_WORD = { 1: 'blue', 2: 'orange' };
+// How bots move and look, stand-ins too: turn speed (radians a second), the
+// wait from seeing someone to the first shot, how far and how wide they see,
+// how close they notice anyone at all, and their pace against their speed.
+const PT_TURN = 6;
+const PT_REACT = [0.35, 0.7];
+const PT_SIGHT = 45;
+const PT_FOV = Math.cos(70 * Math.PI / 180);
+const PT_NOTICE = 4;
+const PT_RUN = 1.5;
+const PT_WALK = 0.7;
+const PT_BODY_GAP = 0.6;
+const PT_UP = new THREE.Vector3(0, 1, 0);
 const PT_HOLSTER_ORDER = ['chestRight', 'chestLeft', 'waistRight', 'waistLeft', 'backRight', 'backLeft'];
 
 const ptEl = (tag, props = {}, ...kids) => {
@@ -98,8 +112,33 @@ function ptRayCylinder(o, d, cx, cz, r, y0, y1) {
   return Infinity;
 }
 
-/** The map's bot grid as a walkable lattice, or null when it has none. */
-function ptNav(vp) {
+// A body is in the way between these heights: anything lower is stepped over,
+// anything higher is walked under (a doorway's lintel, a tunnel's roof).
+const PT_BODY = [0.3, 1.75];
+
+/** The part of a triangle between two heights, as a polygon (0 to 5 points). */
+function ptClipBand(tri, y0, y1) {
+  let poly = tri;
+  for (const [y, keepAbove] of [[y0, true], [y1, false]]) {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]; const b = poly[(i + 1) % poly.length];
+      const ina = keepAbove ? a.y >= y : a.y <= y; const inb = keepAbove ? b.y >= y : b.y <= y;
+      if (ina) out.push(a);
+      if (ina !== inb) out.push(a.clone().lerp(b, (y - a.y) / (b.y - a.y)));
+    }
+    poly = out;
+    if (poly.length < 3) return [];
+  }
+  return poly;
+}
+
+/**
+ * The map's bot grid as a walkable lattice, or null when it has none. A cell
+ * with something solid in it at body height is shut, so bots go round walls
+ * and through the gaps in them; a crate that breaks opens its cells again.
+ */
+function ptNav(vp, solids = []) {
   const mask = vp.navMask; const g = vp.navGrid;
   if (!mask || !g) return null;
   const { N, M, spacingX, spacingZ } = g;
@@ -109,16 +148,69 @@ function ptNav(vp) {
   vp.navGroup.updateMatrixWorld(true);
   const mw = vp.navGroup.matrixWorld.clone();
   const inv = mw.clone().invert();
-  const at = (r, c) => r >= 0 && c >= 0 && r < M && c < N && mask[r * N + c] > 0;
-  const world = (i) => new THREE.Vector3(((i % N) - (N - 1) / 2) * spacingX, 0, -(Math.floor(i / N) - (M - 1) / 2) * spacingZ).applyMatrix4(mw).setY(0);
-  const cell = (p) => {
-    const l = p.clone().setY(0).applyMatrix4(inv);
-    return { c: Math.round(l.x / spacingX + (N - 1) / 2), r: Math.round(-l.z / spacingZ + (M - 1) / 2) };
-  };
+  const e = inv.elements;
   const step = Math.min(spacingX, spacingZ);
+  const shut = new Uint16Array(N * M);
+  const owned = new Map(); // solid -> the cells it shuts
+  const indexAt = (x, z) => {
+    const lx = e[0] * x + e[8] * z + e[12]; const lz = e[2] * x + e[10] * z + e[14];
+    const c = Math.round(lx / spacingX + (N - 1) / 2); const r = Math.round(-lz / spacingZ + (M - 1) / 2);
+    return r >= 0 && c >= 0 && r < M && c < N ? r * N + c : -1;
+  };
+  // Every triangle's part at body height, sampled every 10 cm onto the lattice.
+  function cellsOf(mesh) {
+    const geo = mesh.geometry; const pos = geo?.getAttribute?.('position');
+    if (!pos) return new Int32Array(0);
+    mesh.updateMatrixWorld(true);
+    const m = mesh.matrixWorld; const idx = geo.index;
+    const hit = new Set();
+    const tri = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const count = idx ? idx.count : pos.count;
+    let budget = 300000;
+    const sample = (a, b, c) => {
+      const n = Math.min(200, Math.max(1, Math.ceil(Math.max(a.distanceTo(b), a.distanceTo(c), b.distanceTo(c)) / 0.1)));
+      for (let i = 0; i <= n; i++) {
+        for (let j = 0; j <= n - i; j++) {
+          const u = i / n; const v = j / n;
+          const k = indexAt(a.x + (b.x - a.x) * u + (c.x - a.x) * v, a.z + (b.z - a.z) * u + (c.z - a.z) * v);
+          if (k >= 0) hit.add(k);
+        }
+      }
+      budget -= (n + 1) * (n + 2) / 2;
+    };
+    for (let t = 0; t + 2 < count && budget > 0; t += 3) {
+      for (let k = 0; k < 3; k++) tri[k].fromBufferAttribute(pos, idx ? idx.getX(t + k) : t + k).applyMatrix4(m);
+      if (Math.max(tri[0].y, tri[1].y, tri[2].y) < PT_BODY[0] || Math.min(tri[0].y, tri[1].y, tri[2].y) > PT_BODY[1]) continue;
+      const poly = ptClipBand(tri, PT_BODY[0], PT_BODY[1]);
+      for (let k = 1; k + 1 < poly.length; k++) sample(poly[0], poly[k], poly[k + 1]);
+    }
+    return Int32Array.from(hit);
+  }
+  function claim(mesh) {
+    if (owned.has(mesh)) return;
+    const cells = cellsOf(mesh);
+    owned.set(mesh, cells);
+    for (const k of cells) shut[k]++;
+  }
+  function release(mesh) {
+    const cells = owned.get(mesh);
+    if (!cells) return;
+    owned.delete(mesh);
+    for (const k of cells) shut[k]--;
+  }
+  for (const s of solids) claim(s);
+
+  const at = (r, c) => r >= 0 && c >= 0 && r < M && c < N && mask[r * N + c] > 0 && !shut[r * N + c];
+  const world = (i) => new THREE.Vector3(((i % N) - (N - 1) / 2) * spacingX, 0, -(Math.floor(i / N) - (M - 1) / 2) * spacingZ).applyMatrix4(mw).setY(0);
+  const rc = (i) => [Math.floor(i / N), i % N];
+  const free = (p) => { const k = indexAt(p.x, p.z); return k >= 0 && mask[k] > 0 && !shut[k]; };
+  // Next to a shut cell: walkable, but a body there brushes the wall.
+  const byWall = (i) => { const [r, c] = rc(i); return !at(r - 1, c) || !at(r + 1, c) || !at(r, c - 1) || !at(r, c + 1); };
   function nearest(p, maxDist = 2) {
-    const { r, c } = cell(p);
-    if (at(r, c)) return r * N + c;
+    const k = indexAt(p.x, p.z);
+    if (k >= 0 && mask[k] > 0 && !shut[k]) return k;
+    const l = p.clone().setY(0).applyMatrix4(inv);
+    const c = Math.round(l.x / spacingX + (N - 1) / 2); const r = Math.round(-l.z / spacingZ + (M - 1) / 2);
     const reach = Math.ceil(maxDist / step);
     let best = -1; let bd = Infinity;
     for (let dr = -reach; dr <= reach; dr++) {
@@ -129,6 +221,22 @@ function ptNav(vp) {
       }
     }
     return best;
+  }
+  /** Can a body walk straight from p to q: every 10 cm, its middle and both shoulders on open cells. */
+  function lineFree(p, q, half = 0.2) {
+    const d = q.clone().sub(p).setY(0);
+    const len = d.length();
+    if (len < 1e-3) return free(p);
+    d.divideScalar(len);
+    const side = new THREE.Vector3(-d.z, 0, d.x).multiplyScalar(half);
+    const n = Math.ceil(len / 0.1);
+    const x = new THREE.Vector3();
+    for (let i = 0; i <= n; i++) {
+      x.copy(p).addScaledVector(d, (len * i) / n).setY(0);
+      if (!free(x)) return false;
+      if (half > 0 && (!free(x.clone().add(side)) || !free(x.clone().sub(side)))) return false;
+    }
+    return true;
   }
   // A* over the 8-neighbour lattice, capped so a hopeless search cannot stall a frame.
   const gs = new Float32Array(N * M); const came = new Int32Array(N * M); const stamp = new Uint32Array(N * M);
@@ -145,23 +253,31 @@ function ptNav(vp) {
     stamp[s] = gen; gs[s] = 0; came[s] = -1;
     push(h(s), s);
     let expanded = 0;
-    while (heap.length && expanded++ < 25000) {
+    while (heap.length && expanded++ < 30000) {
       const [, i] = pop();
       if (i === t) {
-        const out = [];
-        for (let k = i, n = 0; k >= 0; k = came[k], n++) if (n % 2 === 0 || k === s) out.push(world(k));
-        out.reverse();
-        out.push(world(t));
+        const cells = [];
+        for (let k = i; k >= 0; k = came[k]) cells.push(world(k));
+        cells.reverse();
+        // Pull the string: from each point, straight on to the farthest one in plain reach.
+        const out = [cells[0]];
+        let a = 0;
+        while (a < cells.length - 1) {
+          let b = Math.min(cells.length - 1, a + 40);
+          while (b > a + 1 && !lineFree(cells[a], cells[b])) b--;
+          out.push(cells[b]);
+          a = b;
+        }
         return out;
       }
-      const r = Math.floor(i / N); const c = i % N;
+      const [r, c] = rc(i);
       for (let dr = -1; dr <= 1; dr++) {
         for (let dc = -1; dc <= 1; dc++) {
           if (!dr && !dc) continue;
           if (!at(r + dr, c + dc)) continue;
           if (dr && dc && (!at(r + dr, c) || !at(r, c + dc))) continue; // no corner cutting
           const j = (r + dr) * N + (c + dc);
-          const ng = gs[i] + Math.hypot(dr * spacingZ, dc * spacingX);
+          const ng = gs[i] + Math.hypot(dr * spacingZ, dc * spacingX) * (byWall(j) ? 1.6 : 1);
           if (stamp[j] === gen && ng >= gs[j]) continue;
           stamp[j] = gen; gs[j] = ng; came[j] = i;
           push(ng + h(j), j);
@@ -170,7 +286,142 @@ function ptNav(vp) {
     }
     return null;
   }
-  return { nearest, path, world, random: () => world(ptPick(walk)), count: walk.length };
+  const open = () => walk.filter((i) => !shut[i]);
+  return { nearest, path, world, free, lineFree, claim, release, random: () => world(ptPick(open().length ? open() : walk)), count: walk.length };
+}
+
+/**
+ * A stride for a bot's model, which comes as one posed mesh with no skeleton
+ * and no animation. OpsForge's own rig, read off the mesh: the two legs are
+ * the two clusters of what is below the knee, each swings from the hip and
+ * bends at the knee, and the rest rides on the body. Also which way the model
+ * aims: from its hips to the farthest thing at chest height, which is the gun.
+ * Null when there are no two legs to find. Cached per model.
+ */
+const ptRigs = new WeakMap();
+function ptRig(built) {
+  if (ptRigs.has(built)) return ptRigs.get(built);
+  let out = null;
+  try { out = ptRigOf(built.geometry); } catch { out = null; }
+  ptRigs.set(built, out);
+  return out;
+}
+function ptRigOf(geometry) {
+  const pos = geometry.getAttribute('position');
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  const y0 = bb.min.y; const H = bb.max.y - y0;
+  if (!pos || H < 1.2 || H > 2.6) return null;
+  const n = pos.count;
+  const v = new THREE.Vector3();
+  // Hips: the middle of what is at hip height. Aim: the farthest point at chest height.
+  let hx = 0; let hz = 0; let hn = 0;
+  for (let i = 0; i < n; i++) { v.fromBufferAttribute(pos, i); const f = (v.y - y0) / H; if (f > 0.45 && f < 0.6) { hx += v.x; hz += v.z; hn++; } }
+  if (!hn) return null;
+  hx /= hn; hz /= hn;
+  let far = 0; let ax = 0; let az = 1;
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i);
+    const f = (v.y - y0) / H;
+    if (f < 0.55 || f > 0.92) continue;
+    const d = Math.hypot(v.x - hx, v.z - hz);
+    if (d > far) { far = d; ax = v.x - hx; az = v.z - hz; }
+  }
+  const aimYaw = Math.atan2(ax, az);
+  // Legs: two clusters of what is below 35 % of the height, by 2-means across the floor.
+  const low = [];
+  for (let i = 0; i < n; i++) { v.fromBufferAttribute(pos, i); if ((v.y - y0) / H < 0.35) low.push(v.x, v.z); }
+  if (low.length < 40) return { aimYaw, legs: null };
+  let mx = 0; let mz = 0;
+  for (let i = 0; i < low.length; i += 2) { mx += low[i]; mz += low[i + 1]; }
+  mx /= low.length / 2; mz /= low.length / 2;
+  let sxx = 0; let sxz = 0; let szz = 0;
+  for (let i = 0; i < low.length; i += 2) { const dx = low[i] - mx; const dz = low[i + 1] - mz; sxx += dx * dx; sxz += dx * dz; szz += dz * dz; }
+  const ang = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+  const ux = Math.cos(ang); const uz = Math.sin(ang);
+  let c = [[mx - ux * 0.1, mz - uz * 0.1], [mx + ux * 0.1, mz + uz * 0.1]];
+  let counts = [0, 0];
+  for (let it = 0; it < 10; it++) {
+    const acc = [[0, 0], [0, 0]]; counts = [0, 0];
+    for (let i = 0; i < low.length; i += 2) {
+      const k = Math.hypot(low[i] - c[0][0], low[i + 1] - c[0][1]) <= Math.hypot(low[i] - c[1][0], low[i + 1] - c[1][1]) ? 0 : 1;
+      acc[k][0] += low[i]; acc[k][1] += low[i + 1]; counts[k]++;
+    }
+    c = c.map((p, k) => (counts[k] ? [acc[k][0] / counts[k], acc[k][1] / counts[k]] : p));
+  }
+  const apart = Math.hypot(c[0][0] - c[1][0], c[0][1] - c[1][1]);
+  const total = counts[0] + counts[1];
+  if (apart < 0.12 || Math.min(...counts) < total * 0.15) return { aimYaw, legs: null };
+  const reach = Math.min(0.3, apart * 0.75);
+  const hipY = y0 + 0.5 * H; const kneeY = y0 + 0.27 * H;
+  // Weights: bones 0 base, 1 body, 2 left thigh, 3 left shin, 4 right thigh, 5 right shin.
+  const g = geometry.clone();
+  const idx = new Uint16Array(n * 4); const wt = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i);
+    const d0 = Math.hypot(v.x - c[0][0], v.z - c[0][1]); const d1 = Math.hypot(v.x - c[1][0], v.z - c[1][1]);
+    const k = d0 <= d1 ? 0 : 1;
+    let leg = v.y < hipY + 0.06 && Math.min(d0, d1) < reach ? Math.min(1, (hipY + 0.06 - v.y) / 0.18) : 0;
+    const thigh = 2 + k * 2; const shin = thigh + 1;
+    const shinPart = Math.max(0, Math.min(1, (kneeY + 0.05 - v.y) / 0.1));
+    if (leg <= 0) { idx[i * 4] = 1; wt[i * 4] = 1; continue; }
+    if (shinPart >= 1) { idx[i * 4] = shin; wt[i * 4] = 1; continue; }
+    if (shinPart > 0) { idx[i * 4] = shin; wt[i * 4] = shinPart; idx[i * 4 + 1] = thigh; wt[i * 4 + 1] = 1 - shinPart; continue; }
+    idx[i * 4] = thigh; wt[i * 4] = leg; idx[i * 4 + 1] = 1; wt[i * 4 + 1] = 1 - leg;
+  }
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wt, 4));
+  return { aimYaw, legs: { geometry: g, hipY, kneeY, at: c, legLength: hipY - y0 } };
+}
+
+/** A posed bot with legs: a skinned copy of the model and its six bones. */
+function ptRiggedMesh(rig, materials) {
+  const L = rig.legs;
+  const base = new THREE.Bone(); const body = new THREE.Bone(); base.add(body);
+  const legs = L.at.map(([x, z]) => {
+    const thigh = new THREE.Bone(); thigh.position.set(x, L.hipY, z); body.add(thigh);
+    const shin = new THREE.Bone(); shin.position.set(0, L.kneeY - L.hipY, 0); thigh.add(shin);
+    return { thigh, shin };
+  });
+  const mesh = new THREE.SkinnedMesh(L.geometry, materials);
+  mesh.add(base);
+  mesh.updateMatrixWorld(true);
+  mesh.bind(new THREE.Skeleton([base, body, legs[0].thigh, legs[0].shin, legs[1].thigh, legs[1].shin]));
+  mesh.frustumCulled = false;
+  return { mesh, body, legs, phase: 0, amp: 0, run: 0, legLength: L.legLength };
+}
+
+const PT_AXIS = new THREE.Vector3();
+/**
+ * One frame of the stride: `moved` metres this frame along `dir` (world,
+ * flat), seen from the model whose world yaw is `yaw`. Walking swings the
+ * legs about 25°, running about 45° with a lean; standing settles back
+ * into the model's own pose.
+ */
+function ptStride(g, moved, dir, yaw, dt) {
+  const speed = dt > 0 ? moved / dt : 0;
+  const target = Math.min(1, speed / 1.1);
+  g.amp += (target - g.amp) * Math.min(1, dt * 8);
+  g.run += ((speed > 2.4 ? 1 : 0) - g.run) * Math.min(1, dt * 4);
+  g.phase += (moved / (0.75 + 0.45 * g.run)) * Math.PI;
+  if (moved > 1e-4) {
+    // The way it walks, in the model's own frame, and the axis the legs swing about.
+    const c = Math.cos(-yaw); const s = Math.sin(-yaw);
+    const lx = dir.x * c + dir.z * s; const lz = -dir.x * s + dir.z * c;
+    g.dir = [lx, lz];
+  }
+  const [lx, lz] = g.dir || [0, 1];
+  PT_AXIS.set(lz, 0, -lx).normalize();
+  const A = (0.42 + 0.36 * g.run) * g.amp; const B = (0.55 + 0.6 * g.run) * g.amp;
+  const sw = Math.sin(g.phase); const kn = Math.cos(g.phase);
+  // A positive turn about the axis carries a foot backwards.
+  g.legs[0].thigh.quaternion.setFromAxisAngle(PT_AXIS, -A * sw);
+  g.legs[1].thigh.quaternion.setFromAxisAngle(PT_AXIS, A * sw);
+  g.legs[0].shin.quaternion.setFromAxisAngle(PT_AXIS, B * Math.max(0, kn));
+  g.legs[1].shin.quaternion.setFromAxisAngle(PT_AXIS, B * Math.max(0, -kn));
+  // The body drops as the legs open, so the standing foot stays on the floor, and leans into a run.
+  g.body.position.y = -g.legLength * (1 - Math.cos(A * Math.abs(sw)));
+  g.body.quaternion.setFromAxisAngle(PT_AXIS, 0.14 * g.run * g.amp);
 }
 
 /**
@@ -310,8 +561,14 @@ export function createPlayTest(deps) {
     if (model && vp._loadFigure) {
       vp._loadFigure(model).then((built) => {
         if (!built || !root.parent) return;
-        const m = new THREE.Mesh(built.geometry, built.materials);
-        m.rotation.y = Math.PI;
+        // Ground bots get legs; whatever flies, or has no two legs to find, stays as posed.
+        const rig = stats.fly ? null : ptRig(built);
+        const gait = rig?.legs ? ptRiggedMesh(rig, built.materials) : null;
+        const m = gait ? gait.mesh : new THREE.Mesh(built.geometry, built.materials);
+        // Turned so the gun in its pose points where the bot faces.
+        m.rotation.y = rig ? -rig.aimYaw : Math.PI;
+        root.userData.gait = gait;
+        root.userData.modelYaw = m.rotation.y;
         if (stats.fly && built.geometry.boundingBox?.min.y < 0.5) m.position.y = stats.fly;
         root.add(m);
         stand.visible = false;
@@ -365,7 +622,9 @@ export function createPlayTest(deps) {
     if (zones.length) {
       const z = ptPick(zones);
       const c = z.box.getCenter(new THREE.Vector3()); const s = z.box.getSize(new THREE.Vector3());
-      return new THREE.Vector3(c.x + ptRand(-0.35, 0.35) * s.x, 0, c.z + ptRand(-0.35, 0.35) * s.z);
+      const p = new THREE.Vector3(c.x + ptRand(-0.35, 0.35) * s.x, 0, c.z + ptRand(-0.35, 0.35) * s.z);
+      if (a !== S.me && S.nav && !S.nav.free(p)) { const i = S.nav.nearest(p, 2); if (i >= 0) return S.nav.world(i); }
+      return p;
     }
     if (S.nav) return S.nav.random();
     return new THREE.Vector3(ptRand(-3, 3), 0, ptRand(-3, 3));
@@ -373,6 +632,7 @@ export function createPlayTest(deps) {
   function placeAt(a, p) {
     a.pos.copy(p).setY(0);
     a.path = null;
+    a.target = null; a.lastSeen = null; a.hurtBy = null;
     if (a === S.me && vp.preview) { vp.preview.at.set(p.x, 0, p.z); vp.preview.velocity?.set(0, 0, 0); }
     if (a.root) a.root.position.set(p.x, 0, p.z);
   }
@@ -403,6 +663,11 @@ export function createPlayTest(deps) {
     }
     a.hp -= amount;
     if (a === S.me) { S.hurtFlash = 1; if (at) S.hurtFrom = at.clone(); }
+    else if (!a.human && by && by !== a) {
+      // Shot: it turns to whoever did it, or goes to look where it came from.
+      a.hurtBy = by; a.hurtAt = S.now; a.seenAt = 0;
+      if (a.target !== by) { a.lastSeen = by.pos.clone(); a.lastSeenAt = S.now; }
+    }
     if (a.hp <= 0) die(a, by, cause);
   }
   function die(a, by = null, cause = '') {
@@ -683,6 +948,7 @@ export function createPlayTest(deps) {
         barrel.broken = true;
         mesh.visible = false;
         mesh.userData.ptBroken = true;
+        S.nav?.release(mesh);
         explode(by, mesh.getWorldPosition(new THREE.Vector3()).setY(0.5), PT_BARREL.radius, PT_BARREL.damage, 'barrel');
         barrel.backAt = S.now + 10;
       }
@@ -692,17 +958,18 @@ export function createPlayTest(deps) {
     crate.broken = true;
     crate.mesh.visible = false;
     crate.mesh.userData.ptBroken = true;
+    S.nav?.release(crate.mesh);
     fxFor(by).play('bullet_impact', 'wood', { hit: crate.mesh.getWorldPosition(new THREE.Vector3()).setY(0.5) }, { shot: new THREE.Vector3(0, 1, 0), normal: new THREE.Vector3(0, 1, 0), team: teamWord(by) });
     if (S.engine.playState === 'LEVEL' && !S.engine.state.ending) S.engine.raise('ObjectDestroyed', by ? { player: by.c } : {}, { objectType: 'crate', label: crate.label || '' });
     else crate.backAt = S.now + 5;
   }
   function mendObjects({ all = false } = {}) {
     for (const c of S.map.crates) {
-      if (c.broken && (all || (c.backAt && S.now >= c.backAt))) { c.broken = false; c.mesh.visible = true; delete c.mesh.userData.ptBroken; c.hp = c.max = PT_CRATE_HP; c.backAt = 0; }
+      if (c.broken && (all || (c.backAt && S.now >= c.backAt))) { c.broken = false; c.mesh.visible = true; delete c.mesh.userData.ptBroken; S.nav?.claim(c.mesh); c.hp = c.max = PT_CRATE_HP; c.backAt = 0; }
       else if (all) { c.hp = c.max = PT_CRATE_HP; }
     }
     for (const b of S.map.barrels) {
-      if (b.broken && (all || (b.backAt && S.now >= b.backAt))) { b.broken = false; b.mesh.visible = true; delete b.mesh.userData.ptBroken; b.hp = PT_BARREL.hp; }
+      if (b.broken && (all || (b.backAt && S.now >= b.backAt))) { b.broken = false; b.mesh.visible = true; delete b.mesh.userData.ptBroken; S.nav?.claim(b.mesh); b.hp = PT_BARREL.hp; }
     }
   }
 
@@ -873,33 +1140,69 @@ export function createPlayTest(deps) {
     const base = PT_DIFFICULTY[S.engine.rule('BotDifficulty')] ?? PT_DIFFICULTY.Normal;
     return base * (S.engine.botParam(a.team, 'accuracyMultiplier') || 1);
   }
+  // How a bot turns and looks: it sees ahead of it, anyone close, and whoever
+  // just shot it; it turns to face someone before it fires, and fires only
+  // along a clear line. It runs to get somewhere and walks while it fights.
+  function turnTo(a, want, dt) {
+    let d = want - a.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    const stepBy = Math.max(-PT_TURN * dt, Math.min(PT_TURN * dt, d));
+    a.yaw += stepBy;
+    return Math.abs(d - stepBy);
+  }
   function stepBot(a, dt) {
     if (!a.alive) return;
+    const was = a.pos.clone();
     const level = S.engine.playState === 'LEVEL' && !S.engine.state.ending;
-    if (!level) return;
-    // Who to fight: the nearest enemy it can see, looked for twice a second.
-    if (S.now >= a.seenAt) {
-      a.seenAt = S.now + 0.5;
-      let best = null; let bd = 45;
-      for (const b of enemies(a)) {
-        const d = b.pos.distanceTo(a.pos);
-        if (d < bd && clearLine(head(a), chest(b))) { bd = d; best = b; }
+    if (level) {
+      if (S.now >= a.seenAt) {
+        a.seenAt = S.now + 0.25;
+        const fwd = new THREE.Vector3(Math.sin(a.yaw), 0, Math.cos(a.yaw));
+        let best = null; let bd = PT_SIGHT;
+        for (const b of enemies(a)) {
+          const to = b.pos.clone().sub(a.pos).setY(0);
+          const d = to.length();
+          if (d >= bd) continue;
+          const noticed = b === a.target || d < PT_NOTICE || (b === a.hurtBy && S.now - a.hurtAt < 3) || to.divideScalar(d || 1).dot(fwd) > PT_FOV;
+          if (noticed && clearLine(head(a), chest(b))) { bd = d; best = b; }
+        }
+        if (best && best !== a.target) a.fireAt = Math.max(a.fireAt, S.now + ptRand(PT_REACT[0], PT_REACT[1]));
+        if (!best && a.target?.alive) { a.lastSeen = a.target.pos.clone(); a.lastSeenAt = S.now; }
+        a.target = best;
+        if (!best) a.goal = a.lastSeen && S.now - a.lastSeenAt < 6 && a.lastSeen.distanceTo(a.pos) > 1 ? a.lastSeen : goalFor(a);
       }
-      a.target = best;
-      if (!best) a.goal = goalFor(a);
+      const t = a.target && a.target.alive ? a.target : null;
+      if (t) {
+        const to = t.pos.clone().sub(a.pos);
+        const off = turnTo(a, Math.atan2(to.x, to.z), dt);
+        if (off < 0.2 && S.now >= a.fireAt) botFire(a, t);
+        // Close the distance at a walk when it is out of reach.
+        if ((S.nav || a.fly) && to.length() > (a.stats.reach || 18)) moveAlong(a, t.pos, dt, PT_WALK);
+      } else if (a.goal) moveAlong(a, a.goal, dt, a.goal.distanceTo(a.pos) > 5 ? PT_RUN : PT_WALK);
+      keepApart(a);
     }
-    const t = a.target && a.target.alive ? a.target : null;
-    if (t) {
-      const to = t.pos.clone().sub(a.pos);
-      a.yaw = Math.atan2(to.x, to.z);
-      if (S.now >= a.fireAt) botFire(a, t);
-      // Close the distance a little when it cannot reach.
-      if (S.nav && !a.fly && to.length() > (a.stats.reach || 18)) moveAlong(a, t.pos, dt);
-    } else if (a.goal) moveAlong(a, a.goal, dt);
     if (a.root) {
       a.root.position.set(a.pos.x, 0, a.pos.z);
       a.root.rotation.y = a.yaw;
       a.root.userData.glow.visible = glowing(a);
+      const gait = a.root.userData.gait;
+      if (gait) {
+        const step = a.pos.clone().sub(was).setY(0);
+        let moved = step.length();
+        if (moved > 1) moved = 0; // put somewhere, not walked there
+        ptStride(gait, moved, moved > 1e-5 ? step.divideScalar(moved) : step, a.yaw + (a.root.userData.modelYaw || 0), dt);
+      }
+    }
+  }
+  /** Bots do not stand inside each other or inside you. */
+  function keepApart(a) {
+    for (const b of S.actors.values()) {
+      if (b === a || !b.alive || !!b.fly !== !!a.fly) continue;
+      const dx = a.pos.x - b.pos.x; const dz = a.pos.z - b.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 1e-4 || d >= PT_BODY_GAP) continue;
+      const np = a.pos.clone().add(new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar((PT_BODY_GAP - d) / 2));
+      if (a.fly || !S.nav || S.nav.free(np)) a.pos.copy(np);
     }
   }
   function goalFor(a) {
@@ -917,36 +1220,58 @@ export function createPlayTest(deps) {
     if (foes.length) return foes.sort((p, q) => p.pos.distanceTo(a.pos) - q.pos.distanceTo(a.pos))[0].pos.clone();
     return null;
   }
-  function moveAlong(a, goal, dt) {
-    const speed = a.stats.speed;
+  function moveAlong(a, goal, dt, pace = 1) {
+    const speed = a.stats.speed * pace;
     if (a.fly) {
+      // Straight at it, round anything in the way at its height.
       const d = goal.clone().sub(a.pos).setY(0);
-      if (d.length() > 2) a.pos.addScaledVector(d.normalize(), speed * dt);
+      if (d.length() <= 2) return;
+      d.normalize();
+      const y = a.fly + 0.3;
+      for (const turn of [0, 0.6, -0.6, 1.3, -1.3]) {
+        const dir = d.clone().applyAxisAngle(PT_UP, turn);
+        const p0 = a.pos.clone().setY(y);
+        if (!clearLine(p0, p0.clone().addScaledVector(dir, 0.9))) continue;
+        a.pos.addScaledVector(dir, speed * dt);
+        if (!a.target) turnTo(a, Math.atan2(dir.x, dir.z), dt);
+        return;
+      }
       return;
     }
     if (!S.nav) return; // no bot grid: it stands where it is
-    if (!a.path || S.now - a.pathAt > 2 || !a.path.length) {
+    if (!a.path || !a.path.length || S.now - a.pathAt > 2 || (a.pathGoal && a.pathGoal.distanceTo(goal) > 1.5)) {
       a.path = S.nav.path(a.pos, goal) || [];
       a.pathAt = S.now;
+      a.pathGoal = goal.clone();
+      while (a.path.length > 1 && S.nav.lineFree(a.pos, a.path[1], 0.15)) a.path.shift();
     }
     const next = a.path[0];
     if (!next) return;
     const d = next.clone().sub(a.pos).setY(0);
     const len = d.length();
-    if (len < 0.25) { a.path.shift(); return; }
-    a.pos.addScaledVector(d.divideScalar(len), Math.min(len, speed * dt));
-    if (!a.target) a.yaw = Math.atan2(d.x, d.z);
+    if (len < 0.2) { a.path.shift(); return; }
+    d.divideScalar(len);
+    const np = a.pos.clone().addScaledVector(d, Math.min(len, speed * dt));
+    // Never into a wall; one already in a wall (dropped there) may walk out.
+    if (!S.nav.free(np) && S.nav.free(a.pos)) { a.path = null; return; }
+    a.pos.copy(np);
+    if (!a.target) turnTo(a, Math.atan2(d.x, d.z), dt);
   }
   function botFire(a, t) {
     const st = a.stats;
+    const eye = head(a);
+    if (!clearLine(eye, chest(t))) { a.target = null; a.seenAt = S.now; return; }
     const fr = S.engine.botParam(a.team, 'fireRateMultiplier') || 1;
     if (st.burst) {
       a.burst = (a.burst || 0) + 1;
       a.fireAt = S.now + (a.burst >= st.burst ? (a.burst = 0, st.rest) : st.every) / fr;
     } else a.fireAt = S.now + st.every / fr;
-    const from = head(a).add(new THREE.Vector3(Math.sin(a.yaw), -0.25, Math.cos(a.yaw)).multiplyScalar(0.4));
+    // The gun is a little ahead of the eye; the shot is tested from the eye, so
+    // a gun poking through a wall never shoots from the far side of it.
+    let from = eye.clone().add(new THREE.Vector3(Math.sin(a.yaw), -0.25, Math.cos(a.yaw)).multiplyScalar(0.4));
+    if (!clearLine(eye, from)) from = eye.clone();
     const aim = chest(t);
-    const d = aim.clone().sub(from);
+    const d = aim.clone().sub(eye);
     const dist = d.length();
     const p = Math.max(0.05, botAccuracy(a) * Math.min(1, Math.max(0.25, 1.4 - dist / 25)));
     fxFor(a).play('muzzle_flash', st.gun, { muzzle: from }, { shot: d.clone().normalize(), team: teamWord(a) });
@@ -956,7 +1281,7 @@ export function createPlayTest(deps) {
       const miss = Math.random() > p;
       const spread = miss ? 0.06 + Math.random() * 0.08 : 0.005;
       const dir = d.clone().normalize().add(new THREE.Vector3(ptRand(-1, 1), ptRand(-1, 1), ptRand(-1, 1)).multiplyScalar(spread)).normalize();
-      bullet(a, from, dir, st.gun, st.gun === 'minigun' ? 'minigun' : st.gun, { dmg: shotDamage(a) });
+      bullet(a, eye, dir, st.gun, st.gun === 'minigun' ? 'minigun' : st.gun, { muzzle: from, dmg: shotDamage(a) });
     }
   }
   function glowing(a) {
@@ -1317,7 +1642,7 @@ export function createPlayTest(deps) {
       banner: null, hudAt: 0, showLog: true, penaltyCheck: 0, countFrom: 0, countStart: false, dead: false, result: null,
     };
     S.map = scanMap();
-    S.nav = ptNav(vp);
+    S.nav = ptNav(vp, S.map.solids);
     S.engine = createScenarioEngine({ scenario, mode: opts.mode, world: world(), mapLabels, onLog: (e) => deps.onLog?.(e) });
     const teamMode = SCN_TEAM_MODES.includes(opts.mode);
     S.me = addActor({ name: 'You', team: teamMode ? (opts.mode === 'Survival' ? 1 : opts.team || 1) : 1, slot: 1 });
