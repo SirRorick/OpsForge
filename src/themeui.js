@@ -97,6 +97,24 @@ function tuCurveCanvas(curve, min, max) {
   return c;
 }
 
+/** Who wears each of this file's themes, in words: theme name → ['everyone', 'the blue team in Team Deathmatch', …]. */
+export function tuWornBy(d) {
+  const out = new Map();
+  const add = (n, who) => { if (typeof n !== 'string' || !n) return; if (!out.has(n)) out.set(n, []); if (!out.get(n).includes(who)) out.get(n).push(who); };
+  add(d?.theme, 'everyone');
+  for (const [m, sec] of Object.entries(tuIsObj(d?.modes) ? d.modes : {})) {
+    for (const s of Array.isArray(sec?.scopes) ? sec.scopes : []) {
+      if (!tuIsObj(s) || typeof s.theme !== 'string') continue;
+      const mode = SW_MODE_NAME[m] || m;
+      const who = s.scopeType === 'team' ? (m === 'Survival' ? 'every player' : `the ${(SW_TEAM_NAME[s.id] || `team ${s.id}`).toLowerCase()}`)
+        : s.scopeType === 'player' ? `player ${s.id}` : `the role "${s.label || s.id}"`;
+      add(s.theme, `${who} in ${mode}`);
+    }
+  }
+  for (const e of Array.isArray(d?.skinThemes) ? d.skinThemes : []) if (tuIsObj(e)) add(e.theme, `skin ${e.skin}`);
+  return out;
+}
+
 /**
  * The Themes section. `api` from the scenario editor: { doc, commit, rerender };
  * `ctx` from the studio: { sel, preview(kind, a, b), toast }.
@@ -115,29 +133,43 @@ export function renderThemesSection(body, api, ctx) {
     body.append(tuEl('p', { className: 'hint bad' }, 'This scenario is for the earlier Manager (About → More settings), which refuses any file with a theme in it.'));
   }
 
+  // Who wears each theme: a theme nobody wears changes nothing in a match, whichever is listed first.
+  const worn = tuWornBy(d);
   const bar = tuEl('div', { className: 'tu-themes' });
+  if (names.length) bar.append(tuEl('span', { className: 'tu-lab' }, 'Your themes:'));
   for (const n of names) {
     const r = checkTheme(themes[n]);
-    bar.append(tuEl('button', { type: 'button', className: 'chip' + (n === sel.theme ? ' on' : ''), title: r.ok ? `${r.warnings.length} to watch` : r.errors[0]?.message,
-      onclick: () => { sel.theme = n; api.rerender(); ctx.preview('theme', n); } }, `${n} ${r.ok ? '' : '✗'}`));
+    const who = worn.get(n) || [];
+    const short = !who.length ? 'not worn' : who.length === 1 ? who[0] : `worn in ${who.length} places`;
+    bar.append(tuEl('button', { type: 'button', className: 'chip' + (n === sel.theme ? ' on' : ''),
+      title: `${n === sel.theme ? 'Being changed below.' : 'Click to change this one.'} ${who.length ? `Worn by ${who.join(', ')}.` : 'Nobody wears it yet.'}${r.ok ? '' : ` ${r.errors[0]?.message}`}`,
+      onclick: () => { sel.theme = n; api.rerender(); ctx.preview('theme', n); } }, `${n}${r.ok ? '' : ' ✗'}`, tuEl('span', { className: 'n' }, ` · ${short}`)));
   }
-  const starter = tuSelect(THEME_STARTERS.map((s) => [s.id, `+ ${s.name}`]), '', (v) => {
+  const starter = tuSelect(THEME_STARTERS.map((s) => [s.id, s.id === 'blank' ? 'Blank: build it from nothing' : `${s.name}: a ready-made one to change`]), '', (v) => {
     const s = THEME_STARTERS.find((x) => x.id === v);
     if (!s) return;
-    const n = tuFreeName(themes, s.id === 'blank' ? 'theme' : s.name);
+    const n = tuFreeName(themes, s.id === 'blank' ? 'My theme' : s.name);
     themes[n] = JSON.parse(JSON.stringify(s.theme));
     tidy();
     sel.theme = n;
     api.commit({ rerender: true });
     ctx.preview('theme', n);
-  }, { blank: '+ New theme…', title: 'Start a theme blank or from one of OpsForge\'s starters' });
+  }, { blank: names.length ? '+ Add another theme…' : '+ Add a theme…', title: 'Start a theme from nothing, or from one of OpsForge\'s ready-made ones' });
   bar.append(starter);
   body.append(bar);
   if (!sel.theme) {
-    body.append(tuEl('p', { className: 'hint' }, 'No themes yet. Pick a starter above: Ember, Neon grid and Frost are complete themes of OpsForge\'s own to take apart; Blank is empty.'));
+    body.append(tuEl('p', { className: 'hint' }, 'No themes yet. Add one above: Ember, Neon grid and Frost are complete themes of OpsForge\'s own to take apart; Blank is empty. Adding one changes nothing in a match until the Look step says who wears it.'));
     return;
   }
   const name = sel.theme;
+  {
+    const who = worn.get(name) || [];
+    body.append(tuEl('div', { className: 'tu-editing' },
+      tuEl('span', {}, tuEl('b', {}, `Changing "${name}". `), who.length ? `Worn by ${who.join(', ')}.` : 'Nobody wears it yet, so a match still looks as the game does.'),
+      d.theme !== name ? tuEl('button', { type: 'button', className: 'btn ghost', title: 'Make it the scenario\'s theme: everyone is drawn in it unless the Look step gives them another',
+        onclick: () => { d.theme = name; api.commit({ rerender: true }); } }, 'Everyone wears it') : '',
+      api.go ? tuEl('button', { type: 'button', className: 'btn ghost', onclick: () => api.go('look') }, 'Who wears what…') : ''));
+  }
   const theme = themes[name];
   if (!tuIsObj(theme)) { body.append(tuEl('p', { className: 'hint bad' }, 'This theme is not an object: fix it in the JSON tab.')); return; }
   const checked = checkTheme(theme);

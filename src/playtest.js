@@ -115,6 +115,9 @@ function ptRayCylinder(o, d, cx, cz, r, y0, y1) {
 // A body is in the way between these heights: anything lower is stepped over,
 // anything higher is walked under (a doorway's lintel, a tunnel's roof).
 const PT_BODY = [0.3, 1.75];
+// A route search gives up after this many cells, and this many bots may start one per tick.
+const PT_PATH_CELLS = 20000;
+const PT_PATHS_PER_TICK = 2;
 
 /** The part of a triangle between two heights, as a polygon (0 to 5 points). */
 function ptClipBand(tri, y0, y1) {
@@ -238,23 +241,55 @@ function ptNav(vp, solids = []) {
     }
     return true;
   }
-  // A* over the 8-neighbour lattice, capped so a hopeless search cannot stall a frame.
+  // A* over the 8-neighbour lattice, capped so a hopeless search cannot stall a
+  // frame. The open list is a binary heap in two typed arrays, so a search
+  // allocates nothing per cell; an entry already bettered is skipped when popped.
   const gs = new Float32Array(N * M); const came = new Int32Array(N * M); const stamp = new Uint32Array(N * M);
+  const closed = new Uint32Array(N * M);
+  let heapF = new Float32Array(4096); let heapI = new Int32Array(4096); let heapN = 0;
   let gen = 1;
+  function push(f, i) {
+    if (heapN === heapF.length) {
+      const nf = new Float32Array(heapN * 2); nf.set(heapF); heapF = nf;
+      const ni = new Int32Array(heapN * 2); ni.set(heapI); heapI = ni;
+    }
+    let k = heapN++;
+    while (k > 0) {
+      const p = (k - 1) >> 1;
+      if (heapF[p] <= f) break;
+      heapF[k] = heapF[p]; heapI[k] = heapI[p]; k = p;
+    }
+    heapF[k] = f; heapI[k] = i;
+  }
+  function pop() {
+    const top = heapI[0];
+    const lf = heapF[--heapN]; const li = heapI[heapN];
+    let k = 0;
+    for (;;) {
+      const l = 2 * k + 1;
+      if (l >= heapN) break;
+      const m = l + 1 < heapN && heapF[l + 1] < heapF[l] ? l + 1 : l;
+      if (heapF[m] >= lf) break;
+      heapF[k] = heapF[m]; heapI[k] = heapI[m]; k = m;
+    }
+    heapF[k] = lf; heapI[k] = li;
+    return top;
+  }
   function path(from, to) {
     const s = nearest(from, 3); const t = nearest(to, 3);
     if (s < 0 || t < 0) return null;
     gen++;
-    const heap = []; // [f, i]
-    const push = (f, i) => { heap.push([f, i]); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
-    const pop = () => { const top = heap[0]; const last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1; const r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+    heapN = 0;
     const tr = Math.floor(t / N); const tc = t % N;
     const h = (i) => Math.hypot((Math.floor(i / N) - tr) * spacingZ, ((i % N) - tc) * spacingX);
     stamp[s] = gen; gs[s] = 0; came[s] = -1;
     push(h(s), s);
     let expanded = 0;
-    while (heap.length && expanded++ < 30000) {
-      const [, i] = pop();
+    while (heapN && expanded < PT_PATH_CELLS) {
+      const i = pop();
+      if (closed[i] === gen) continue;
+      closed[i] = gen;
+      expanded++;
       if (i === t) {
         const cells = [];
         for (let k = i; k >= 0; k = came[k]) cells.push(world(k));
@@ -1239,12 +1274,23 @@ export function createPlayTest(deps) {
       return;
     }
     if (!S.nav) return; // no bot grid: it stands where it is
-    if (!a.path || !a.path.length || S.now - a.pathAt > 2 || (a.pathGoal && a.pathGoal.distanceTo(goal) > 1.5)) {
+    // A route is asked for again every 2 s, when the goal has moved, or when it
+    // ran out -- but no sooner than a moment after the last ask, and only a few
+    // bots ask in any one tick. An empty answer (nowhere to go, or already
+    // there) used to be asked again on the very next frame, and a search that
+    // finds nothing is the most expensive kind.
+    const since = S.now - a.pathAt;
+    const due = !a.path
+      || (!a.path.length ? since > 1 : since > 2 || (since > 0.3 && a.pathGoal && a.pathGoal.distanceTo(goal) > 1.5));
+    if (due && S.pathBudget > 0) {
+      S.pathBudget--;
       a.path = S.nav.path(a.pos, goal) || [];
-      a.pathAt = S.now;
+      // Spread out, so bots that started together do not all ask together.
+      a.pathAt = S.now + ptRand(-0.2, 0.2);
       a.pathGoal = goal.clone();
       while (a.path.length > 1 && S.nav.lineFree(a.pos, a.path[1], 0.15)) a.path.shift();
     }
+    if (!a.path) return;
     const next = a.path[0];
     if (!next) return;
     const d = next.clone().sub(a.pos).setY(0);
@@ -1484,6 +1530,7 @@ export function createPlayTest(deps) {
   function tick(dt) {
     if (!S || !vp.preview) return;
     S.now += dt;
+    S.pathBudget = PT_PATHS_PER_TICK;
     S.me.pos.set(vp.preview.at.x, 0, vp.preview.at.z);
     if (S.dead && vp.preview) { vp.camera.position.y = 0.4; vp.preview.held.clear(); }
     // The countdown before the match: part of the lobby.

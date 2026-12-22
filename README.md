@@ -250,6 +250,12 @@ the inspector has seven digits in it.
   orbit, <kbd>Shift</kbd> and two fingers pan, <kbd>Ctrl</kbd> or the OS key and
   two fingers zoom, and a two-finger tap is a right click — the gestures
   Blender uses. The choice is remembered in the browser.
+- The view is drawn only when something changes: you move the camera, edit,
+  or a model finishes loading. Left alone, the editor costs next to nothing,
+  so a laptop's fan stays quiet. Shadows are worked out again only when the
+  scene changes, not while the camera turns. A damage box's crackle stands
+  still between changes. While the effects bench or the gun turntable covers
+  the map in the studio, the map is not drawn at all.
 
 **Prefabs**
 
@@ -453,7 +459,12 @@ a map, so they have a tab of their own.
     streak called out, the flag carrier shown through walls, end after a wave,
     points for crates, a VIP bounty…) or are written from scratch: when
     something happens, only if something is true, then do something. Every
-    event reads back as a sentence as you change it.
+    event reads back as a sentence as you change it. An action that cannot
+    work yet is greyed out in the list with the reason (adding to a tally
+    before there is one, ending a round in a mode without rounds). One that
+    needs something set elsewhere says what on the action, with a button
+    that sets it. Anything the check finds in an event is shown on that
+    event, in plain words, with a one-click fix where one click will do.
   - **Review** is the whole scenario on one page: anything the Manager would
     refuse, with a link to the step that fixes it, then everything you set
     (or every setting there is) to fine-tune in place. **Save file** and
@@ -463,7 +474,11 @@ a map, so they have a tab of their own.
   - **Themes** restyle the effects and the guns: deaths, tracers, muzzle
     flashes, impacts, hits, explosions, rockets, every gun and piece of gear
     part by part, the pickup holograms and the kill confirm. Start blank or
-    from Ember, Neon grid or Frost. **Look** says who wears which: the whole
+    from Ember, Neon grid or Frost. Each theme's button says who wears it, or
+    **not worn**. A theme nobody wears changes nothing in a match, whichever
+    one comes first. The line under the buttons names the theme being
+    changed, and **Everyone wears it** makes it the scenario's own. The bench
+    says which theme it is showing. **Look** says who wears which: the whole
     scenario, a team, a role, a player slot or a skin. Every setting is in plain
     words, and the ones that would make no difference to a layer as it stands
     are set apart with the reason. Each change shows on the bench straight

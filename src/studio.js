@@ -89,6 +89,8 @@ export function createStudio(deps) {
     } else {
       st.stage?.hide();
     }
+    // The bench covers the map: drawing both would be paying for one unseen.
+    vp.suspended = k === 'effects' || k === 'guns';
     if (k === 'play' && go) scn.go('playtest');
     deps.resize();
   }
@@ -103,7 +105,7 @@ export function createStudio(deps) {
       const doc = scn.api.doc;
       const themes = doc && typeof doc.themes === 'object' && !Array.isArray(doc.themes) ? doc.themes : {};
       const name = st.sel.theme && themes[st.sel.theme] ? st.sel.theme : (typeof doc?.theme === 'string' && themes[doc.theme] ? doc.theme : Object.keys(themes)[0]);
-      st.stage.setTheme(name ? checkTheme(themes[name]) : null);
+      st.stage.setTheme(name ? checkTheme(themes[name]) : null, name || null);
       st.stage.setFocus(stdFocus(themes[name], st.sel.effect, st.sel.layer));
     });
   }
@@ -130,6 +132,8 @@ export function createStudio(deps) {
     if (play?.running) play.stop();
     st.on = false;
     st.stage?.hide();
+    vp.suspended = false;
+    vp.invalidate();
     tabs.hidden = true;
     document.documentElement.classList.remove('studio');
     const ed = $('scn-editor');

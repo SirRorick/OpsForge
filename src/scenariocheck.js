@@ -208,7 +208,7 @@ function scvCheckThemes(cx) {
     cx.themes[name] = r;
     const base = `themes.${name}`;
     for (const e of r.errors) cx.err(37, e.path ? `${base}.${e.path}` : base, `theme "${name}": ${e.path ? `${e.path} ` : ''}${e.message}`);
-    for (const w of r.warnings) cx.warn(w.path ? `${base}.${w.path}` : base, `theme "${name}" loads changed: ${w.path ? `${w.path} ` : ''}${w.message}`);
+    for (const w of r.warnings) cx.warn(w.path ? `${base}.${w.path}` : base, `theme "${name}": ${w.path ? `${w.path} ` : ''}${w.message}`);
     void dups;
   }
 }

@@ -916,14 +916,28 @@ function mergeForDisplay(parts, tint, opacity, force, cut, tile = false) {
   // the whole mesh with it.
   const lit = !!template;
   try {
-    // useGroups keeps one draw group per part, so the prefab's own materials
-    // survive as a material array and the object arrives textured.
-    const merged = mergeGeometries(trimmed, true);
+    // One draw group per *material*, not per part. A prefab is often a dozen
+    // meshes sharing two or three materials, and a group is a draw call in
+    // every pass: a weapon spawner was eight draws where two say the same, and
+    // a few hundred objects came to thousands of draws a frame. Parts are
+    // gathered under the first part to use their material, so the order the
+    // materials first appear in is kept.
+    const mats = parts.map((p) => displayMaterial(p.material, tint, opacityOf(p), force, cut, lit, tile));
+    const order = [];
+    const byMat = new Map();
+    mats.forEach((m, i) => {
+      if (!byMat.has(m)) { byMat.set(m, []); order.push(m); }
+      byMat.get(m).push(trimmed[i]);
+    });
+    const pieces = order.map((m) => {
+      const list = byMat.get(m);
+      return list.length === 1 ? list[0] : mergeGeometries(list, false);
+    });
+    const merged = pieces.every(Boolean) ? mergeGeometries(pieces, true) : null;
     if (merged) {
       return {
         geometry: tile ? addTileAxes(merged) : merged,
-        materials: parts.map(
-          (p) => displayMaterial(p.material, tint, opacityOf(p), force, cut, lit, tile)),
+        materials: order,
       };
     }
   } catch { /* fall through to the largest part */ }
@@ -1224,6 +1238,54 @@ export async function brandImage(file, w = 1280, h = 720) {
   return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
 }
 
+/**
+ * The selection stroke, without the pass that cost a whole extra frame.
+ *
+ * OutlinePass draws everything that is not selected into a depth buffer first,
+ * so that it can paint the stretches of the stroke something stands in front of
+ * in a second colour. Both colours are the same yellow here (see
+ * `_initOutline`), so that whole-scene draw bought nothing -- and on a map of a
+ * few hundred objects it was most of the cost of having anything selected.
+ * The depth pass is drawn with the camera seeing no layer at all: nothing is
+ * drawn, the buffer stays cleared to "far", and every part of the stroke counts
+ * as in view, which is what the two equal colours already said.
+ */
+class SelectionOutlinePass extends OutlinePass {
+  changeVisibilityOfSelectedObjects(bVisible) {
+    super.changeVisibilityOfSelectedObjects(bVisible);
+    const layers = this.renderCamera.layers;
+    if (bVisible === false) {
+      this._layerMask = layers.mask;
+      layers.mask = 0;
+    } else if (this._layerMask !== undefined) {
+      layers.mask = this._layerMask;
+      this._layerMask = undefined;
+    }
+  }
+}
+
+/**
+ * Public viewport methods that only answer questions. Every other public
+ * method may change what is drawn, so calling it asks for a frame (see
+ * `_watchForChanges`); these do not.
+ */
+/** The most device pixels per CSS pixel the viewport draws at (see `_initRenderer`). */
+const VP_MAX_RATIO = 1.5;
+/** Seconds of drawing every frame after a press, a move, a key or the wheel. */
+const VP_HOT = 0.4;
+/** Seconds after the last activity during which the once-a-second heartbeat runs. */
+const VP_TAIL = 6;
+
+const VP_QUERIES = new Set([
+  'materialFor', 'peekNextId', 'hiddenCount', 'replacedHere', 'pickable', 'designObjects',
+  'editorObjects', 'mapObjectCount', 'layerOwnObjects', 'toDesignPoint', 'imageName',
+  'designTransform', 'isAligning', 'designPose', 'worldFromDesign', 'designFromWorld',
+  'designDirection', 'worldDirection', 'toMapObject', 'pickAt', 'selectionBounds',
+  'mirrorFlipFor', 'reflectedPlacement', 'flipPlan', 'dropPlan', 'viewGroundAxes', 'arraySteps',
+  'isOutside', 'outsideCount', 'groundPoint', 'allBounds', 'weaponParts', 'captureMapImage',
+  'capturePhoto', 'renderPrefabImages', 'invalidate',
+]);
+
 export class Viewport extends EventTarget {
   constructor(canvas) {
     super();
@@ -1289,8 +1351,95 @@ export class Viewport extends EventTarget {
     this._initOutline();
     this._initControls();
     this._initPicking();
+    this._watchForChanges();
 
     this.renderer.setAnimationLoop(() => this._frame());
+  }
+
+  // -- drawing only when something changed ------------------------------------
+  // The viewport used to draw every frame the browser offered, sixty a second,
+  // whether or not anything had moved -- shadows, the scene and the selection
+  // outline, again and again over a picture that had not changed. On a map of
+  // five hundred objects that held a CPU core two-thirds busy while the editor
+  // sat untouched. Now a frame is drawn when something asks for one:
+  //
+  //   - any public method that can change the scene (`_watchForChanges`), and
+  //     every event the viewport emits;
+  //   - input anywhere on the page, for a moment after it (`VP_HOT`), which
+  //     covers hover highlights and previews that change nothing in the model;
+  //   - the camera still easing to a stop after an orbit;
+  //   - a model, texture or picture arriving;
+  //   - the first-person preview and the play test, which draw every frame;
+  //   - and a slow heartbeat for a few seconds after any of those, for whatever
+  //     else lands late.
+  //
+  // The shadow map is drawn again only when the scene changed, not when the
+  // camera moved: the light is fixed, so an orbit leaves every shadow where it
+  // was. The damage boxes' crackle runs while frames are being drawn and holds
+  // still when nothing is.
+
+  /** Ask for a frame. `scene` false when only the view changed, not the world. */
+  invalidate(scene = true) {
+    this._wantFrame = true;
+    if (scene) this._shadowsStale = true;
+    this._lastActive = performance.now() / 1000;
+  }
+
+  _watchForChanges() {
+    this._wantFrame = true;
+    this._shadowsStale = true;
+    this._hotUntil = 0;
+    this._lastDraw = 0;
+    this._lastShadow = 0;
+    this._lastActive = 0;
+    this._orbiting = false;
+    // Set while the studio's bench covers the map, so the two are not both drawn.
+    this.suspended = false;
+    this.renderer.shadowMap.autoUpdate = false;
+
+    for (const name of Object.getOwnPropertyNames(Viewport.prototype)) {
+      if (name === 'constructor' || name === 'emit' || name.startsWith('_') || VP_QUERIES.has(name)) continue;
+      const desc = Object.getOwnPropertyDescriptor(Viewport.prototype, name);
+      if (typeof desc.value !== 'function') continue;
+      const method = desc.value;
+      this[name] = (...args) => {
+        const out = method.apply(this, args);
+        this.invalidate();
+        // An async change lands later; ask again when it does.
+        if (out && typeof out.then === 'function') out.then(() => this.invalidate(), () => this.invalidate());
+        return out;
+      };
+    }
+
+    const wake = (shadows) => {
+      const now = performance.now() / 1000;
+      this._hotUntil = now + VP_HOT;
+      this._wantFrame = true;
+      this._lastActive = now;
+      if (shadows && !this._orbiting) this._shadowsStale = true;
+    };
+    // Capture, so nothing that stops an event on its way down keeps a frame from
+    // being drawn. A press or a drag can be moving something; a hover or the
+    // wheel only changes the view.
+    const opts = { capture: true, passive: true };
+    addEventListener('pointerdown', () => wake(true), opts);
+    addEventListener('pointerup', () => wake(true), opts);
+    addEventListener('pointermove', (e) => wake(e.buttons !== 0), opts);
+    addEventListener('wheel', () => wake(false), opts);
+    addEventListener('keydown', () => wake(true), opts);
+    addEventListener('keyup', () => wake(true), opts);
+    addEventListener('resize', () => wake(true), opts);
+    this.orbit.addEventListener('start', () => { this._orbiting = true; });
+    this.orbit.addEventListener('end', () => { this._orbiting = false; });
+    this.gizmo.addEventListener('change', () => this.invalidate(false));
+
+    // Models and textures come in through the loaders' shared manager; a mesh
+    // is attached in the same turn its load completes.
+    const lm = THREE.DefaultLoadingManager;
+    const progress = lm.onProgress;
+    lm.onProgress = (...a) => { this.invalidate(); progress?.(...a); };
+    const done = lm.onLoad;
+    lm.onLoad = (...a) => { this.invalidate(); done?.(...a); };
   }
 
   // -- setup ----------------------------------------------------------------
@@ -1302,7 +1451,10 @@ export class Viewport extends EventTarget {
       alpha: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    // 1.5 rather than the screen's own 2 or 3: on a high-density screen that
+    // is half the pixels to shade, with 4x multisampling smoothing the edges,
+    // and the difference is hard to see on a map and easy to feel in a fan.
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, VP_MAX_RATIO));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
@@ -1343,7 +1495,7 @@ export class Viewport extends EventTarget {
     this.composer.renderTarget2.samples = 4;
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-    this.outline = new OutlinePass(
+    this.outline = new SelectionOutlinePass(
       this.renderer.getSize(new THREE.Vector2()), this.scene, this.camera);
     this.outline.visibleEdgeColor.setHex(ACCENT);
     // The same yellow for the parts of the contour that something is standing
@@ -1988,6 +2140,8 @@ export class Viewport extends EventTarget {
   }
 
   emit(name, detail) {
+    // Everything the viewport reports is something that changed on screen.
+    this.invalidate?.();
     this.dispatchEvent(new CustomEvent(name, { detail }));
   }
 
@@ -5316,7 +5470,7 @@ export class Viewport extends EventTarget {
     if (!r.width || !r.height) return;
     // Browser zoom and a move to another monitor both change this, and a
     // renderer still on the old ratio draws a buffer the wrong size for its box.
-    const ratio = Math.min(devicePixelRatio, 2);
+    const ratio = Math.min(devicePixelRatio, VP_MAX_RATIO);
     if (this.renderer.getPixelRatio() !== ratio) {
       this.renderer.setPixelRatio(ratio);
       this.composer.setPixelRatio?.(ratio);
@@ -6099,6 +6253,7 @@ export class Viewport extends EventTarget {
         ctx.fillText(footer, canvas.width / 2, canvas.height - 7);
       }
       badge.texture.needsUpdate = true;
+      this.invalidate(false);
       // Height fixed, width follows the icon count, so one weapon reads as a
       // small tag rather than a banner.
       const H = 0.22;
@@ -6149,18 +6304,41 @@ export class Viewport extends EventTarget {
     const dt = Math.min(0.1, this._lastFrame ? now - this._lastFrame : 0);
     this._lastFrame = now;
 
+    let draw = false;
     if (this.preview) {
       this._stepPreview(dt);
       // The play test rides on the walkaround: guns, bots and the referee step here.
       this.previewHook?.step?.(dt);
+      draw = true;
     } else {
-      this.orbit.update();
+      // True while the camera is still moving, the ease after an orbit included.
+      if (this.orbit.update()) draw = true;
+      // Covered by the studio's bench: nothing here can be seen.
+      if (this.suspended) return;
+    }
+    if (this._wantFrame || this.placing || now < this._hotUntil) draw = true;
+    // The heartbeat: once a second for a few seconds after anything happened,
+    // for whatever arrived without saying so.
+    if (!draw && now - this._lastActive < VP_TAIL && now - this._lastDraw >= 1) draw = true;
+    if (!draw) return;
+    this._wantFrame = false;
+
+    if (!this.preview) {
       this.gizmo.update();
       this._placeBadges();
     }
     this._holdFixedParts();
     // The damage boxes' clock. One number per colour, whatever the map holds.
     for (const m of this._fieldMaterials.values()) m.uniforms.uTime.value = now;
+    // Shadows again only when the world changed. In the preview and the play
+    // test, where the walls stand still and only people move, at most twice a
+    // second -- enough for a crate that breaks.
+    if (this._shadowsStale && (!this.preview || now - this._lastShadow >= 0.5)) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this._shadowsStale = false;
+      this._lastShadow = now;
+    }
     this.composer.render();
+    this._lastDraw = now;
   }
 }

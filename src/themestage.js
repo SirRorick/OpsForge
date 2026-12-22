@@ -773,6 +773,8 @@ export function createThemeStage(host, deps) {
   function renderSide() {
     side.replaceChildren();
     const c = st.checked;
+    // Say whose look this is, so the bench is never taken for a theme in force.
+    side.append(tsEl('p', { className: 'ts-showing' }, c && st.name ? `Showing the theme "${st.name}", the one being changed.` : 'Showing no theme: the game\'s own look, as OpsForge\'s stand-in.'));
     if (st.view === 'effects') {
       const keyFx = st.variant ? `${st.effect}.${st.variant}` : st.effect;
       const fx = c?.effects?.[keyFx] || c?.effects?.[st.effect];
@@ -871,8 +873,9 @@ export function createThemeStage(host, deps) {
   arrange();
   return {
     vfx,
-    setTheme(checked) {
+    setTheme(checked, name = null) {
       st.checked = checked || null;
+      st.name = checked ? name : null;
       vfx.setTheme(st.checked);
       patternCache.clear();
       if (st.view === 'guns') placeTurntable(); else placeShooterGun();

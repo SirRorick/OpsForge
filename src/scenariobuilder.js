@@ -88,7 +88,11 @@ function sbChips(options, selected, set) {
 function sbSelect(options, value, set, { blank, title } = {}) {
   const s = sbEl('select', { title: title || '' });
   if (blank !== undefined) s.append(sbEl('option', { value: '' }, blank));
-  const add = (host, o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; host.append(sbEl('option', { value: String(v) }, l)); };
+  // A third item, when there is one, is why the option cannot be picked yet: shown, and greyed out.
+  const add = (host, o) => {
+    const [v, l, off] = Array.isArray(o) ? o : [o, o];
+    host.append(sbEl('option', { value: String(v), disabled: !!off }, off ? `${l} (${off})` : l));
+  };
   for (const o of options) {
     if (o && o.group !== undefined) {
       if (!o.items.length) continue;
@@ -1301,15 +1305,52 @@ export function createScenarioBuilder(deps) {
   function actionOptions(api, current) {
     return SW_ACTION_GROUPS.map((g) => ({
       group: g,
-      items: Object.entries(SW_ACTION).filter(([k, w]) => w.group === g && (k === current || !(SCN_ACTIONS[k].since > api.manager))).map(([k, w]) => [k, w.label]),
+      items: Object.entries(SW_ACTION).filter(([k, w]) => w.group === g && (k === current || !(SCN_ACTIONS[k].since > api.manager)))
+        .map(([k, w]) => [k, w.label, k === current ? '' : actionBlocked(api, k)]),
     }));
+  }
+  /**
+   * Why an action cannot work in this scenario as it stands, so the list offers it greyed out with the
+   * reason rather than letting it in to be refused. What a click can settle is said on the action instead.
+   */
+  function actionBlocked(api, k) {
+    const modes = modesOf(api);
+    if ((k === 'addCounter' || k === 'resetCounter') && !Object.keys(counters(api)).length) return 'add a tally first, under Tallies';
+    if (k === 'addScore' && !modes.length) return 'choose the modes first';
+    if (k === 'endRound' && (!modes.length || modes.some((m) => !SCN_TEAM_MODES.includes(m)))) return 'only when every mode has two teams, played in rounds';
+    if (k === 'addTeamScore' && modes.length && modes.every((m) => m === 'FreeForAll')) return 'Free For All has no teams';
+    return '';
+  }
+  /** What an action still needs from the rest of the scenario, with the click that gives it. */
+  function actionNeeds(api, a) {
+    const d = api.doc;
+    const modes = modesOf(api);
+    if (a.action === 'addScore') {
+      const left = modes.filter((m) => d.modes[m]?.scoring?.overrideScoring !== true);
+      if (!left.length) {
+        const drawn = modes.filter((m) => SCN_TEAM_MODES.includes(m) && d.modes[m]?.winConditions === undefined);
+        if (!drawn.length || usesAction(d, 'addTeamScore')) return null;
+        return { text: `In ${drawn.map((m) => SW_MODE_NAME[m]).join(', ')} the winner is the team with more points, and these points are a player's own, so every match would end level. Give the team points too ("Give a team points"), or say who wins under Scoring and winning.` };
+      }
+      return { text: `Giving a player points only works when your events give every point, and then the game gives none of its own: ${left.map((m) => SW_MODE_NAME[m]).join(', ')} still ${left.length === 1 ? 'gives its' : 'give their'} own.`,
+        label: 'Let my events give every point', fix: () => { for (const m of left) secOf(api, m).scoring = { overrideScoring: true }; } };
+    }
+    if (a.action === 'endRound') {
+      const left = modes.filter((m) => SCN_TEAM_MODES.includes(m) && !sbIsObj(d.modes[m]?.rounds));
+      if (!left.length) return null;
+      return { text: `Ending a round needs the match played in rounds: ${left.map((m) => SW_MODE_NAME[m]).join(', ')} ${left.length === 1 ? 'is' : 'are'} played as one match.`,
+        label: 'Play it in 3 rounds', fix: () => { for (const m of left) secOf(api, m).rounds = { count: 3 }; } };
+    }
+    return null;
   }
 
   const SB_COND_DEFAULT = {
     team: { value: 1 }, botType: { value: '' }, isAlive: { value: true }, isSpectating: { value: false }, canRespawn: { value: true },
     score: { compare: '>=', value: 100 }, teamScore: { compare: '>=', value: 100 }, teamAlive: { compare: '==', value: 0 },
     counter: { compare: '>=', value: 1 }, weapon: { value: 'Handgun' }, playState: { value: 'LEVEL' }, previousPlayState: { value: 'LOBBY' },
-    timeRemaining: { compare: '<=', value: 60 }, timeElapsed: { compare: '>=', value: 60 }, wave: { compare: '>=', value: 5 }, marker: { value: 0 },
+    timeRemaining: { compare: '<=', value: 60 }, timeElapsed: { compare: '>=', value: 60 }, wave: { compare: '>=', value: 5 },
+    // Not 0: maps lined up on a printed pair use the low ids (0 and 1, 2 and 3), and those are read too.
+    marker: { value: 10 },
     objectType: { value: 'crate' }, penalty: { value: 'insideObject' }, penaltyTime: { compare: '>=', value: 5 },
   };
   function condDefault(api, k) {
@@ -1598,6 +1639,8 @@ export function createScenarioBuilder(deps) {
       i > 0 ? sbEl('button', { type: 'button', className: 'sb-move', title: 'Do this one earlier', onclick: () => { [t.actions[i - 1], t.actions[i]] = [t.actions[i], t.actions[i - 1]]; api.commit({ rerender: true }); } }, '↑') : '',
       sbX(() => { t.actions.splice(i, 1); api.commit({ rerender: true }); }, 'Remove this')));
     if (!spec) { card.append(note('OpsForge does not know this action, so it is kept as written. Change it in The file.', 'warn')); return card; }
+    const need = actionNeeds(api, a);
+    if (need) card.append(sbEl('div', { className: 'sb-note warn' }, `${need.text} `, need.fix ? sbBtn(need.label, () => { need.fix(); api.commit({ rerender: true }); }, { kind: '' }) : ''));
     const paramRow = (k, ps) => {
       if (a.action === 'setXRay' && k !== 'enabled') return;
       if (a.action === 'spawnBot' && ['position', 'label', 'radius', 'minRadius'].includes(k)) return;
@@ -1721,6 +1764,39 @@ export function createScenarioBuilder(deps) {
     }
   }
 
+  // What the check says about one event, in plain words, and the click that settles it where one does.
+  const SB_EVENT_SAYS = [
+    [/^GameEnd arrives in the lobby/, 'This happens back in the lobby, about 4 s after the match, where these actions do nothing.', 'asEnds'],
+    [/^MatchTimeChanged fires every second/, 'The clock moves every second, so once it passes the mark this runs every second after it.', 'once'],
+    [/^MarkerRead also reads the map's own markers/, 'Headsets also see the markers the map is lined up on, so say which marker this is for.', 'marker'],
+    [/causes its own event/, 'This causes the very thing it waits for, so it repeats until something stops it.', 'once'],
+    [/^Never revive on PlayerRespawned/, 'Bringing someone back sets this off again, over and over: use another event.', ''],
+    [/^addScore needs "scoring"/, 'An event gives a player points, which only works when your events give every point in every mode (Scoring and winning).', ''],
+    [/^endRound needs a 'rounds' block/, 'An event ends the round, which needs every mode played in rounds (Scoring and winning).', ''],
+  ];
+  const sbSaid = (e) => SB_EVENT_SAYS.find(([re]) => re.test(e.message))?.[1] || e.message;
+  const SB_EVENT_FIX = {
+    asEnds: { label: 'Run it as the match ends', run: (api, t) => {
+      changeEvent(api, t, 'PlayStateChanged');
+      t.conditions = [...sbArr(t.conditions).filter((c) => c?.condition !== 'previousPlayState'), { condition: 'previousPlayState', value: 'LEVEL' }];
+    } },
+    once: { label: 'Only once a match', run: (api, t) => { t.maxRuns = 1; } },
+    marker: { label: 'Only for one marker', run: (api, t) => { t.conditions = [...sbArr(t.conditions), { condition: 'marker', ...condDefault(api, 'marker') }]; } },
+  };
+  function eventTold(api, i) {
+    const r = api.result || {};
+    const at = `triggers[${i}]`;
+    const mine = (e) => { const p = String(e?.path || ''); return p === at || p.startsWith(`${at}.`) || p.startsWith(`${at}[`); };
+    const out = [];
+    for (const [list, bad] of [[sbArr(r.errors), true], [sbArr(r.warnings), false]]) {
+      for (const e of list.filter(mine)) {
+        const hit = SB_EVENT_SAYS.find(([re]) => re.test(e.message));
+        out.push({ bad, text: hit ? hit[1] : e.message, fix: hit?.[2] || '' });
+      }
+    }
+    return out;
+  }
+
   function triggerCard(api, t, i) {
     const d = api.doc;
     const list = d.triggers;
@@ -1734,8 +1810,12 @@ export function createScenarioBuilder(deps) {
       sbEl('button', { type: 'button', className: 'sb-move', title: 'Make a copy', onclick: () => { const c = JSON.parse(JSON.stringify(t)); list.splice(i + 1, 0, c); bst.open.add(c); redo(); } }, '⧉'),
       sbX(() => { list.splice(i, 1); if (!list.length) delete d.triggers; redo(); }, 'Remove this event'));
     const says = sbEl('p', { className: 'sb-says' }, swSayTrigger(t));
+    const told = eventTold(api, i);
     card.append(sbEl('div', { className: 'sb-item-head' }, says, tools));
-    if (!open) return card;
+    if (!open) {
+      if (told.length) card.append(sbEl('small', { className: told.some((x) => x.bad) ? 'bad' : 'warn' }, told.some((x) => x.bad) ? 'Needs changing before the Manager takes it: Change shows what.' : 'Worth a look: Change shows why.'));
+      return card;
+    }
     // The sentence follows what is typed and picked inside without redrawing the card.
     const resay = () => { says.textContent = swSayTrigger(t); };
     for (const e of ['input', 'change', 'click']) card.addEventListener(e, resay);
@@ -1750,6 +1830,11 @@ export function createScenarioBuilder(deps) {
     }
     const ev = t.onEvent;
     const inner = sbEl('div', { className: 'sb-event-body' });
+    for (const said of told) {
+      const fix = said.fix && SB_EVENT_FIX[said.fix];
+      inner.append(sbEl('div', { className: `sb-note ${said.bad ? 'bad' : 'warn'}` }, `${said.text} `,
+        fix ? sbBtn(fix.label, () => { fix.run(api, t); redo(); }, { kind: '' }) : ''));
+    }
     inner.append(sbRow('When', sbSelect(eventOptions(api, ev), ev, (v) => { changeEvent(api, t, v); redo(); }), { className: 'compact', help: SW_EVENT[ev]?.modes ? `Happens only in ${SW_EVENT[ev].modes.map((m) => SW_MODE_NAME[m]).join(' and ')}.` : '' }));
     const cbox = sbEl('div', { className: 'sb-stack' });
     sbArr(t.conditions).forEach((c, j) => {
@@ -1983,7 +2068,7 @@ export function createScenarioBuilder(deps) {
     for (const [kind, items] of [['bad', errors], ['warn', warnings]]) {
       for (const e of items.slice(0, 20)) {
         const at = swPathStep(e.path);
-        box.append(sbEl('div', { className: `sb-problem ${kind}` }, sbEl('span', {}, e.message), e.path ? sbEl('small', {}, e.path) : '',
+        box.append(sbEl('div', { className: `sb-problem ${kind}` }, sbEl('span', {}, sbSaid(e)), e.path ? sbEl('small', {}, e.path) : '',
           sbBtn(`Go to ${STEP_LABEL[at.step] || at.step}`, () => goTo(api, at.step, at.mode))));
       }
     }

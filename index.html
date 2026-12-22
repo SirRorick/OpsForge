@@ -841,6 +841,7 @@ html.previewing.studio #stage{grid-column:1/-1;grid-row:1/-1}
 .ts-side{position:absolute;top:52px;right:12px;width:250px;max-height:calc(100% - 120px);overflow:auto;
   background:rgba(10,15,20,.78);border:1px solid var(--line);border-radius:5px;padding:8px 10px;font-size:11.5px;color:var(--dim)}
 .ts-side:empty{display:none}
+.ts-showing{margin:0 0 8px;padding:0 0 6px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--accent)}
 .ts-side b{color:var(--text)}
 .ts-bar{display:grid;grid-template-columns:64px 1fr auto;gap:6px;align-items:center;margin:3px 0;font-size:11px}
 .ts-bar i{display:block;height:6px;border-radius:3px;background:var(--line);position:relative;overflow:hidden}
@@ -852,6 +853,10 @@ html.previewing.studio #stage{grid-column:1/-1;grid-row:1/-1}
 /* the theme editor */
 .tu-themes{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:6px 0}
 .tu-themes select{font-size:11.5px}
+.tu-lab{font-size:11.5px;color:var(--dim);margin-right:2px}
+.tu-editing{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:8px 0 4px;padding:6px 8px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px;font-size:12px;color:var(--dim)}
+.tu-editing b{color:var(--text)}
+.tu-editing span{flex:1 1 220px}
 .tu-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
 .tu-head .scn-f{grid-template-columns:auto 1fr;margin:0}
 .tu-meter{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim)}
