@@ -65,7 +65,7 @@ export const TW_KEY = {
   color_variation: { group: 'look', label: 'Shade variation', help: 'Each particle a slightly darker or lighter shade. 0.3 looks natural.' },
   alpha_over_life: { group: 'look', label: 'Fade', help: 'How see-through it is as it ages.' },
   blend: { group: 'look', label: 'Blend', help: 'Glow adds light, so it brightens what is behind; solid covers it like paint.',
-    words: { glow: 'glow: adds light', solid: 'solid: covers like paint' } },
+    words: { glow: 'glow, adding light', solid: 'solid, covering like paint' } },
   orient: { group: 'look', label: 'Faces', help: 'Which way the flat sprite is turned.',
     words: { camera: 'the viewer', floor: 'up, lying flat', velocity: 'along its flight, stretched' } },
   stretch: { group: 'look', label: 'Stretch', help: 'How long the streak is, along its flight.' },

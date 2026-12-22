@@ -4,7 +4,7 @@
 // The studio's Themes and Look sections. A theme lives in the scenario's
 // `themes` block under its name; this edits it with forms built from
 // themeschema.js — palette, effects and their layers (a template with your
-// own values laid over it, the template's values shown faded), the shape
+// own values laid over it, the template's values shown in grey), the shape
 // designer with its live 128 px mask and coverage, patterns with a live tile,
 // and the guns' and gear's surfaces — and says, as you go, what the Manager
 // would refuse and what it would quietly change. The preview column shows the
@@ -301,11 +301,17 @@ function tuLayerSays(L) {
   return `${n} · ${TW_SHAPE_WORDS[L.sprite.shape] || L.sprite.shape} · ${tuRangeWords(L.size, ' m')} · ${L.travel ? 'flies to the hit' : tuRangeWords(L.lifetime, ' s')}${L.blend === 'solid' ? ' · solid' : ''}`;
 }
 
-function tuColourInput(value, set, { allowTeam = false, faded = null, palette = null } = {}) {
+/**
+ * A colour: a swatch and a box for team, #RRGGBB or a palette name. `unset`
+ * ({ from, value }) is what applies while the box is empty, and where it comes
+ * from ("From the template", "Same as All guns"); the box shows it in grey.
+ */
+function tuColourInput(value, set, { allowTeam = false, unset = null, palette = null } = {}) {
   const wrap = tuEl('span', { className: 'tu-col' });
-  const t = tuEl('input', { type: 'text', value: value ?? '', placeholder: faded ? `As faded: ${faded}` : allowTeam ? 'team, #RRGGBB or a palette name' : '#RRGGBB or a palette name', style: 'width:160px' });
+  const shown = unset && unset.value !== undefined && unset.value !== null ? unset : null;
+  const t = tuEl('input', { type: 'text', value: value ?? '', placeholder: shown ? `${shown.from}: ${shown.value}` : allowTeam ? 'team, #RRGGBB or a palette name' : '#RRGGBB or a palette name', style: 'width:180px' });
   const hex = (v) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : palette && /^#[0-9a-f]{6}$/i.test(palette[v] || '') ? palette[v] : null);
-  const c = tuEl('input', { type: 'color', value: hex(value) || hex(faded) || '#ffffff' });
+  const c = tuEl('input', { type: 'color', value: hex(value) || hex(shown?.value) || '#ffffff' });
   t.oninput = () => set(t.value.trim() || undefined);
   c.oninput = () => { t.value = c.value.toUpperCase(); set(t.value); };
   wrap.append(c, t);
@@ -324,7 +330,7 @@ function tuLayerForm(L, effect, R, theme, checked, commit) {
   form.append(tuEl('div', { className: 'tu-f' }, tuEl('span', {}, 'Starts from'),
     tuSelect([...tuTemplatesFor(effect), ...(typeof L.template === 'string' && !tuTemplatesFor(effect).includes(L.template) ? [L.template] : [])]
       .map((t) => [t, TH_TEMPLATES[t] ? `${tuTemplateWords(t)}: ${TH_TEMPLATES[t].about}` : `${t} (not a template)`]), L.template, (v) => { tuPut(L, 'template', v || undefined); commit(true); }, { blank: 'Nothing: every setting below is yours' }),
-    tuEl('small', {}, L.template ? 'Faded values are the template\'s; anything you set replaces it.' : 'Faded values are what the game uses when nothing is written.')));
+    tuEl('small', {}, L.template ? 'Values in grey come from this template until you set your own. ↺ puts the template\'s value back.' : 'Values in grey are the game\'s defaults until you set your own. ↺ puts the default back.')));
   const shown = (k) => {
     const spec = TH_LAYER_KEYS[k];
     if (!spec || ['template', 'enabled', 'sprite', 'name', 'note'].includes(k)) return false;
@@ -362,24 +368,33 @@ function tuLayerForm(L, effect, R, theme, checked, commit) {
   return form;
 }
 
-/** The value shown faded: the template's, else the game's default. */
-function tuFallback(k, tmpl) {
-  if (tmpl[k] !== undefined) return tmpl[k];
+/**
+ * Whether the template's value for a key applies. A template's place to start
+ * that this effect does not have is dropped, as the check drops it, and the
+ * effect's own first place applies.
+ */
+const tuTemplateHas = (k, tmpl, effect) => tmpl[k] !== undefined && !(k === 'anchor' && !TH_EFFECTS[effect]?.anchors.includes(tmpl[k]));
+/** What applies while a key is unset: the template's value, else the game's default. */
+function tuFallback(k, tmpl, effect) {
+  if (tuTemplateHas(k, tmpl, effect)) return tmpl[k];
   return TH_LAYER_KEYS[k]?.def;
 }
+/** Where that value comes from, in words. */
+const tuFrom = (k, tmpl, effect) => (tuTemplateHas(k, tmpl, effect) ? 'From the template' : 'Game default');
 
 function tuKeyRow(L, k, effect, tmpl, theme, commit, why) {
   const spec = TH_LAYER_KEYS[k];
   const words = TW_KEY[k];
   const set = L[k] !== undefined;
-  const reset = set ? tuEl('button', { type: 'button', className: 'tu-reset', title: 'Back to the faded value', onclick: () => { delete L[k]; commit(true); } }, '↺') : '';
+  const from = tuFrom(k, tmpl, effect);
+  const reset = set ? tuEl('button', { type: 'button', className: 'tu-reset', title: from === 'Game default' ? 'Clear your value: back to the game default' : 'Clear your value: back to the template\'s', onclick: () => { delete L[k]; commit(true); } }, '↺') : '';
   const label = tuEl('span', {}, words.label, reset);
-  const row = tuEl('div', { className: 'tu-f' + (set ? ' set' : '') + (why ? ' idle' : '') }, label, tuKeyControl(L, k, spec, effect, tuFallback(k, tmpl), theme, commit),
+  const row = tuEl('div', { className: 'tu-f' + (set ? ' set' : '') + (why ? ' idle' : '') }, label, tuKeyControl(L, k, spec, effect, tuFallback(k, tmpl, effect), theme, commit, from),
     tuEl('small', {}, why || words.help));
   return row;
 }
 
-function tuKeyControl(L, k, spec, effect, fallback, theme, commit) {
+function tuKeyControl(L, k, spec, effect, fallback, theme, commit, from = 'Game default') {
   // `live` writes without drawing the form again (typing, dragging); `done` redraws.
   const live = (v) => { tuPut(L, k, v); commit(false); };
   const done = (v) => { tuPut(L, k, v); commit(true); };
@@ -389,16 +404,16 @@ function tuKeyControl(L, k, spec, effect, fallback, theme, commit) {
     case 'range': return tuRangeInput(L[k], spec, fallback, live, () => commit(true), unit);
     case 'bool': {
       const cur = L[k] === undefined ? '' : String(L[k]);
-      return tuSeg([['', `As faded (${fallback ? 'yes' : 'no'})`], ['true', 'Yes'], ['false', 'No']], cur, (v) => done(v === '' ? undefined : v === 'true'));
+      return tuSeg([['', `${from} (${fallback ? 'yes' : 'no'})`], ['true', 'Yes'], ['false', 'No']], cur, (v) => done(v === '' ? undefined : v === 'true'));
     }
     case 'word': {
       const list = k === 'anchor' ? TH_EFFECTS[effect].anchors : k === 'direction' ? thDirections(effect) : k === 'orient' ? TH_ORIENTS : k === 'blend' ? TH_BLENDS : thSpawnShapes(effect);
       const w = TW_KEY[k].words || {};
       const fb = fallback ?? (k === 'anchor' ? TH_EFFECTS[effect].anchors[0] : undefined);
-      return tuSelect(list.map((x) => [x, w[x] || x]), L[k], (v) => done(v || undefined), { blank: `As faded: ${w[fb] || fb || 'none'}` });
+      return tuSelect(list.map((x) => [x, w[x] || x]), L[k], (v) => done(v || undefined), { blank: `${from}: ${w[fb] || fb || 'none'}` });
     }
-    case 'colour': return tuColourInput(L[k], (v) => live(v), { allowTeam: true, faded: fallback ?? null, palette: tuIsObj(theme.colors) ? theme.colors : null });
-    case 'colours': case 'colourPick': return tuSwatches(L, k, spec, fallback, theme, commit);
+    case 'colour': return tuColourInput(L[k], (v) => live(v), { allowTeam: true, unset: { from, value: fallback }, palette: tuIsObj(theme.colors) ? theme.colors : null });
+    case 'colours': case 'colourPick': return tuSwatches(L, k, spec, fallback, theme, commit, from);
     case 'curve': case 'numOrCurve': return tuCurveInput(L, k, spec, fallback, commit, unit);
     case 'bursts': return tuBurstsInput(L, k, commit);
     case 'text': { const i = tuEl('input', { type: 'text', value: L[k] ?? '' }); i.oninput = () => live(i.value || undefined); return i; }
@@ -443,14 +458,14 @@ function tuRangeInput(value, spec, fallback, set, done, unit) {
 
 /**
  * An over-life curve: a ready-made shape, or your own points. The blank choice
- * is "as faded" (the template's curve, or the game's own behaviour).
+ * says what applies unset: the template's curve, or the game's default.
  */
 function tuCurveInput(L, k, spec, fallback, commit, unit) {
   const presets = TW_CURVES[k] || [];
   const cur = L[k];
   const hasFallback = fallback !== undefined && fallback !== null;
   const nameOf = (v) => { const id = twCurvePreset(k, v); return presets.find(([p]) => p === id)?.[1]; };
-  const faded = hasFallback ? (nameOf(fallback) || 'the template\'s own curve') : presets[0]?.[1] || 'none';
+  const unsetWords = hasFallback ? `From the template: ${(nameOf(fallback) || 'its own curve').toLowerCase()}` : `Game default: ${(presets[0]?.[1] || 'none').toLowerCase()}`;
   const which = cur === undefined ? '' : twCurvePreset(k, cur);
   const options = presets.filter(([, , v]) => v !== null || hasFallback).map(([id, label]) => [id, label]);
   const wrap = tuEl('span', { className: 'tu-json' });
@@ -460,7 +475,7 @@ function tuCurveInput(L, k, spec, fallback, commit, unit) {
     const value = !p ? undefined : p[2] !== null ? p[2] : TW_CURVE_NONE[k];
     tuPut(L, k, value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
     commit(true);
-  }, { blank: `As faded: ${faded}` });
+  }, { blank: unsetWords });
   wrap.append(pick);
   if (which === 'custom') {
     const i = tuEl('input', { type: 'text', value: tuFmt(cur), placeholder: tuFmt(fallback), title: spec.kind === 'numOrCurve' ? 'A number, or [[time 0–1, value], …]' : '[[time 0–1, value], …]', style: 'width:150px' });
@@ -479,7 +494,7 @@ function tuCurveInput(L, k, spec, fallback, commit, unit) {
 }
 
 /** Colours as swatches: team, a palette colour, or one of your own. */
-function tuSwatches(L, k, spec, fallback, theme, commit) {
+function tuSwatches(L, k, spec, fallback, theme, commit, from = 'Game default') {
   const max = spec.kind === 'colourPick' ? TH_LIMITS.colorPick : TH_LIMITS.colorStops;
   const palette = tuIsObj(theme.colors) ? theme.colors : {};
   const raw = L[k];
@@ -511,7 +526,7 @@ function tuSwatches(L, k, spec, fallback, theme, commit) {
   if (list.length < max) {
     wrap.append(tuEl('button', { type: 'button', className: 'btn ghost', onclick: () => write([...list, list.length ? '#FFFFFF' : 'team']) }, list.length ? '+ Colour' : '+ Choose colours'));
   }
-  if (!list.length) wrap.append(tuEl('i', {}, ` (${Array.isArray(fallback) ? fallback.join(', ') : fallback ?? 'none'})`));
+  if (!list.length) wrap.append(tuEl('i', {}, fallback === undefined || fallback === null ? ' None yet.' : ` ${from}: ${Array.isArray(fallback) ? fallback.join(', ') : fallback}`));
   else if (spec.kind === 'colours' && list.length > 1) wrap.append(tuEl('i', {}, ' first to last over its life'));
   return wrap;
 }
@@ -547,10 +562,10 @@ function tuSpriteBox(L, R, tmpl, checked, commit, idle) {
     const w = TW_SPRITE_KEY[k];
     let ctl;
     if (spec.kind === 'shape') {
-      ctl = tuSelect([...TH_BUILTIN_SHAPES.map((s) => [s, TW_SHAPE_WORDS[s] || s]), ...own.map((s) => [s, `${s} (yours)`])], sp.shape, (v) => write('shape', v || undefined, true), { blank: `As faded: ${TW_SHAPE_WORDS[tsp.shape || 'circle'] || tsp.shape}` });
+      ctl = tuSelect([...TH_BUILTIN_SHAPES.map((s) => [s, TW_SHAPE_WORDS[s] || s]), ...own.map((s) => [s, `${s} (yours)`])], sp.shape, (v) => write('shape', v || undefined, true), { blank: `${tsp.shape ? 'From the template' : 'Game default'}: ${TW_SHAPE_WORDS[tsp.shape || 'circle'] || tsp.shape}` });
     } else ctl = tuSlider(sp[k], spec, tsp[k] ?? spec.def, (v) => write(k, v, false), spec.kind === 'int', () => commit(true));
     const why = k === 'shape' ? null : twSpriteIdle(merged, k, custom);
-    const reset = sp[k] !== undefined ? tuEl('button', { type: 'button', className: 'tu-reset', title: 'Back to the faded value', onclick: () => write(k, undefined, true) }, '↺') : '';
+    const reset = sp[k] !== undefined ? tuEl('button', { type: 'button', className: 'tu-reset', title: tsp[k] !== undefined ? 'Clear your value: back to the template\'s' : 'Clear your value: back to the game default', onclick: () => write(k, undefined, true) }, '↺') : '';
     const row = tuEl('div', { className: 'tu-f' + (sp[k] !== undefined ? ' set' : '') + (why ? ' idle' : '') }, tuEl('span', {}, w.label, reset), ctl, tuEl('small', {}, why || w.help));
     if (why) idle.push(row); else box.append(row);
   }
@@ -710,10 +725,10 @@ function tuPatterns(pane, theme, checked, sel, commit, ctx) {
         if (b.as === 'engrave') idle = 'An engraving has no colour.';
         else if (Array.isArray(b.colors) && b.colors.length) idle = 'Colours in turn are used instead.';
         ctl = tuColourInput(b.color, (v) => { tuPut(b, 'color', v); commit(); });
-      } else if (k === 'as') ctl = tuSelect(TH_BLOCK_AS.map((a) => [a, TU_BLOCK_AS_WORDS[a] || a]), b.as, (v) => { tuPut(b, 'as', v || undefined); commit(true); }, { blank: 'As faded: glossy paint' });
-      else if (k === 'angle') ctl = tuSelect(TH_BLOCK_ANGLES.map((a) => [a, `${a}°`]), b.angle, (v) => { tuPut(b, 'angle', v === '' ? undefined : Number(v)); commit(); }, { blank: 'As faded: 0°' });
-      else if (k === 'shape') ctl = tuSelect(shapeNames, b.shape, (v) => { tuPut(b, 'shape', v || undefined); commit(true); }, { blank: b.add === 'speckle' ? 'As faded: circle' : '— choose one —' });
-      else if (k === 'upright') ctl = tuSeg([['', 'As faded (no)'], ['true', 'Yes'], ['false', 'No']], b.upright === undefined ? '' : String(b.upright), (v) => { tuPut(b, 'upright', v === '' ? undefined : v === 'true'); commit(true); });
+      } else if (k === 'as') ctl = tuSelect(TH_BLOCK_AS.map((a) => [a, TU_BLOCK_AS_WORDS[a] || a]), b.as, (v) => { tuPut(b, 'as', v || undefined); commit(true); }, { blank: 'Game default: glossy paint' });
+      else if (k === 'angle') ctl = tuSelect(TH_BLOCK_ANGLES.map((a) => [a, `${a}°`]), b.angle, (v) => { tuPut(b, 'angle', v === '' ? undefined : Number(v)); commit(); }, { blank: 'Game default: 0°' });
+      else if (k === 'shape') ctl = tuSelect(shapeNames, b.shape, (v) => { tuPut(b, 'shape', v || undefined); commit(true); }, { blank: b.add === 'speckle' ? 'Game default: circle' : '— choose one —' });
+      else if (k === 'upright') ctl = tuSeg([['', 'Game default (no)'], ['true', 'Yes'], ['false', 'No']], b.upright === undefined ? '' : String(b.upright), (v) => { tuPut(b, 'upright', v === '' ? undefined : v === 'true'); commit(true); });
       else if (k === 'colors') {
         if (b.as === 'engrave') idle = 'An engraving has no colour.';
         ctl = tuEl('span', { className: 'tu-swatches' });
@@ -763,7 +778,7 @@ const TU_FINISH_WORDS = {
 };
 
 function tuSurfaces(pane, theme, checked, sel, commit, ctx) {
-  pane.append(tuEl('p', { className: 'hint' }, 'How the guns and gear look. "All guns" and "All gear" set every one; a single gun or piece of gear goes over that, setting by setting. A gun looks the same whoever holds it, so "team" means nothing here. The turntable on the right shows the item you pick.'));
+  pane.append(tuEl('p', { className: 'hint' }, 'How the guns and gear look. "All guns" and "All gear" set every one; a single gun or piece of gear goes over that, setting by setting. A gun looks the same whoever holds it, so "team" means nothing here. The turntable on the right shows the item you pick. A value in grey is what applies until you set your own: the game\'s default, or for a single gun what All guns says.'));
   const surfaces = tuIsObj(theme.surfaces) ? theme.surfaces : {};
   const tidy = () => { if (Object.keys(surfaces).length) theme.surfaces = surfaces; else delete theme.surfaces; };
   const keys = [['gun', 'All guns'], ...TH_GUNS.map((g) => [`gun.${g}`, TU_ITEM_WORDS[g] || g]), ['gear', 'All gear'], ...TH_GEAR.map((g) => [`gear.${g}`, TU_ITEM_WORDS[g] || g]), ['gun_hologram', 'Gun pickup hologram'], ['map_hologram', 'Map pickup hologram'], ['kill_confirm', 'Kill confirm']];
@@ -804,6 +819,7 @@ function tuSurfaces(pane, theme, checked, sel, commit, ctx) {
   const baseBlk = k.includes('.') ? surfaces[gear ? 'gear' : 'gun'] : null;
   const baseParts = tuIsObj(baseBlk?.parts) ? baseBlk.parts : {};
   const item = k.includes('.') ? k.split('.')[1] : null;
+  const sameAs = `Same as ${gear ? 'All gear' : 'All guns'}`;
   const notes = !gear && item ? TH_GUN_PART_NOTES[item] : null;
   const patternNames = Object.keys(tuIsObj(theme.patterns) ? theme.patterns : {});
   const GEAR_NOTES = { grenade: { body: 'the lime shell', fittings: 'lever, pin and ring, fuse' }, flashbang: { body: 'the blue canister and its rings', fittings: 'lever, ring, the dark caps' },
@@ -820,18 +836,18 @@ function tuSurfaces(pane, theme, checked, sel, commit, ctx) {
     const what = gear ? GEAR_NOTES[item]?.[pn] : notes?.[pn];
     const card = tuEl('div', { className: 'tu-group' }, tuEl('h5', {}, PART_WORDS[pn] || pn, tuEl('small', { className: 'hint', style: 'font-weight:400;margin-left:8px' },
       what !== undefined ? (what || 'none on this gun') : PART_HELP[pn] || '')));
-    const fadedFinish = base.finish ? `As all ${gear ? 'gear' : 'guns'}: ${base.finish}` : eff.color ? 'As faded: metal, since it has a colour' : 'As faded: untouched';
-    card.append(row('Finish', tuSelect(TH_FINISHES.map((f) => [f, TU_FINISH_WORDS[f] || f]), p.finish, (v) => { tuPut(p, 'finish', v || undefined); write(true); }, { blank: fadedFinish }), ''));
+    const unsetFinish = base.finish ? `${sameAs}: ${TU_FINISH_WORDS[base.finish]?.split(':')[0].toLowerCase() || base.finish}` : eff.color ? 'Game default: metal, as it has a colour' : 'Game default: the game\'s own look';
+    card.append(row('Finish', tuSelect(TH_FINISHES.map((f) => [f, TU_FINISH_WORDS[f] || f]), p.finish, (v) => { tuPut(p, 'finish', v || undefined); write(true); }, { blank: unsetFinish }), ''));
     const colourIdle = finish === 'natural' || finish === 'stock' ? `A ${finish} part keeps its own colours.` : null;
     const palette = tuIsObj(theme.colors) ? theme.colors : {};
-    const colourOpts = { faded: base.color ?? null, palette };
+    const colourOpts = { unset: { from: sameAs, value: base.color }, palette };
     const colourCtl = gear ? tuEl('span', { className: 'tu-col' }, tuColourInput(p.color, (v) => { tuPut(p, 'color', v); write(); }, colourOpts), tuEl('button', { type: 'button', className: 'btn ghost', title: 'The item\'s own colour in the game (steel on fittings)', onclick: () => { p.color = 'own'; write(true); } }, 'Its own'))
       : tuColourInput(p.color, (v) => { tuPut(p, 'color', v); write(); }, colourOpts);
     card.append(row('Colour', colourCtl, finish === 'metal' ? 'The colour of its reflections: gold, chrome (white), copper.' : finish === 'lacquer' ? 'The paint.' : 'Metal and lacquer need one.', colourIdle));
     card.append(row('Shine', tuSlider(p.shine, { min: 0, max: 1, step: 0.05 }, base.shine ?? 0.5, (v) => { tuPut(p, 'shine', v); write(); }), '0 is satin, 1 a mirror.',
       finished ? null : finish ? `Only metal and lacquer shine; a ${finish} part keeps its own.` : 'Give it a colour or a finish first.'));
     card.append(row('Pattern', tuSelect([['none', 'None (takes one away)'], ...patternNames.map((n) => [n, n])], p.pattern, (v) => { tuPut(p, 'pattern', v || undefined); write(true); },
-      { blank: base.pattern ? `As all ${gear ? 'gear' : 'guns'}: ${base.pattern}` : 'As faded: none' }),
+      { blank: base.pattern ? `${sameAs}: ${base.pattern}` : 'Game default: none' }),
     patternNames.length ? 'Over the finish.' : 'Make one in Patterns first.', finish === 'stock' ? 'A stock part is the game\'s look, untouched.' : null));
     if (eff.pattern && eff.pattern !== 'none') card.append(row('Pattern size', tuSlider(p.pattern_scale, { min: 0.5, max: 2, step: 0.05 }, base.pattern_scale ?? 1, (v) => { tuPut(p, 'pattern_scale', v); write(); }), '2 is twice as big on this part, 0.5 half.'));
     pane.append(card);
@@ -839,15 +855,15 @@ function tuSurfaces(pane, theme, checked, sel, commit, ctx) {
   const anyFinished = partNames.some((pn) => { const e = { ...(tuIsObj(baseParts[pn]) ? baseParts[pn] : {}), ...(tuIsObj(parts[pn]) ? parts[pn] : {}) }; const f = e.finish ?? (e.color ? 'metal' : null); return f === 'metal' || f === 'lacquer'; });
   const more = tuEl('div', { className: 'tu-group' }, tuEl('h5', {}, gear ? 'The whole item' : 'The whole gun'));
   const pal = tuIsObj(theme.colors) ? theme.colors : {};
-  more.append(row('Outline glow', tuColourInput(blk.edge, (v) => { tuPut(blk, 'edge', v); save(); }, { faded: baseBlk?.edge ?? null, palette: pal }), 'A sharp glow along the outline of finished parts.', anyFinished ? null : 'Only finished (metal or lacquer) parts get the outline.'));
+  more.append(row('Outline glow', tuColourInput(blk.edge, (v) => { tuPut(blk, 'edge', v); save(); }, { unset: { from: sameAs, value: baseBlk?.edge }, palette: pal }), 'A sharp glow along the outline of finished parts.', anyFinished ? null : 'Only finished (metal or lacquer) parts get the outline.'));
   more.append(row('Outline strength', tuSlider(blk.edge_amount, { min: 0, max: 0.8, step: 0.05 }, 0.4, (v) => { tuPut(blk, 'edge_amount', v); save(); }), 'The player\'s own gun is in view all match: keep it low.', blk.edge || baseBlk?.edge ? null : 'Only with an outline glow colour.'));
   if (!gear) {
-    more.append(row('Colour grade', tuColourInput(blk.tint, (v) => { tuPut(blk, 'tint', v); save(); }, { faded: baseBlk?.tint ?? null, palette: pal }), 'Multiplied over the whole gun, last: a grade, not a finish.'));
+    more.append(row('Colour grade', tuColourInput(blk.tint, (v) => { tuPut(blk, 'tint', v); save(); }, { unset: { from: sameAs, value: baseBlk?.tint }, palette: pal }), 'Multiplied over the whole gun, last: a grade, not a finish.'));
     more.append(row('Grade strength', tuSlider(blk.tint_amount, { min: 0, max: 0.8, step: 0.05 }, 0.5, (v) => { tuPut(blk, 'tint_amount', v); save(); }), '', blk.tint || baseBlk?.tint ? null : 'Only with a colour grade.'));
     const ctr = tuIsObj(blk.counter) ? blk.counter : {};
     const w = () => { if (Object.keys(ctr).length) blk.counter = ctr; else delete blk.counter; save(); };
-    more.append(row('Ammo counter numbers', tuColourInput(ctr.digits, (v) => { tuPut(ctr, 'digits', v); w(); }, { faded: baseBlk?.counter?.digits ?? null, palette: pal }), 'Lightened by the game when too dark to read. The empty counter\'s red is always the game\'s.'),
-      row('Ammo counter lights', tuColourInput(ctr.screen, (v) => { tuPut(ctr, 'screen', v); w(); }, { faded: baseBlk?.counter?.screen ?? null, palette: pal }), 'Its glowing lights.'));
+    more.append(row('Ammo counter numbers', tuColourInput(ctr.digits, (v) => { tuPut(ctr, 'digits', v); w(); }, { unset: { from: sameAs, value: baseBlk?.counter?.digits }, palette: pal }), 'Lightened by the game when too dark to read. The empty counter\'s red is always the game\'s.'),
+      row('Ammo counter lights', tuColourInput(ctr.screen, (v) => { tuPut(ctr, 'screen', v); w(); }, { unset: { from: sameAs, value: baseBlk?.counter?.screen }, palette: pal }), 'Its glowing lights.'));
   }
   pane.append(more);
 }

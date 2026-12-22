@@ -460,7 +460,7 @@ export function createScenarioBuilder(deps) {
     if (!mode) return;
     ruleList(body, api, mode, 'weapons');
     body.append(sbEl('h4', {}, 'How each weapon works'),
-      note('For every player\'s weapons in this mode. Empty is the normal value, shown faded; bots keep theirs. The damage still goes through "Weapon damage" and a team\'s damage.'));
+      note('For every player\'s weapons in this mode. Empty means the game\'s normal value, shown in grey; bots keep theirs. The damage still goes through "Weapon damage" and a team\'s damage.'));
     sharedNote(body, api, 'weapons', mode);
     for (const [wp, takes] of Object.entries(SCN_WEAPON_SETTINGS)) {
       const cur = () => blockOf(api, 'weapons', mode)?.settings?.[wp] || {};
@@ -749,7 +749,7 @@ export function createScenarioBuilder(deps) {
       api.commit({ rerender: true });
     })));
     body.append(more('bot-prices', 'Bot prices (for budgets)', (d) => {
-      d.append(note('What one bot costs out of a wave\'s budget. Empty is the game\'s price, shown faded.'));
+      d.append(note('What one bot costs out of a wave\'s budget. Empty means the game\'s price, shown in grey.'));
       const grid = sbEl('div', { className: 'sb-grid' });
       for (const b of SCN_ARENA_BOTS) {
         grid.append(sbEl('label', { className: 'sb-inline' }, SW_BOT[b], sbNum(W()?.botTypeCost?.[b], { min: 1, placeholder: String(SCN_BOT_COST[b]) }, (v) => {
