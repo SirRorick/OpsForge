@@ -14,8 +14,9 @@
 //
 // What the model can do is exactly `AI_TOOLS` from ai.js, run through
 // `applyAiTool` against a snapshot of the map; `host.apply` then mirrors the
-// changes onto the scene as one undo step. Everything the model says is put on
-// the page as text, never as HTML.
+// changes onto the scene as one undo step. Scenarios and themes are
+// `AISC_TOOLS` from aiscenario.js, run on the studio's open scenario.
+// Everything the model says is put on the page as text, never as HTML.
 //
 // People on a Claude subscription rather than the API use the third "service",
 // the link: the model runs in their own Claude Desktop, which hands its tool
@@ -29,12 +30,15 @@
 // ---------------------------------------------------------------------------
 
 import { AI_TOOLS, AI_MUTATING_TOOLS, aiIndexText, applyAiTool } from './ai.js';
+import { AISC_TOOLS, AISC_TOOL_NAMES, AISC_MUTATING_TOOLS, AISC_INTRO, applyScenarioTool, aiscDescribeCall } from './aiscenario.js';
 import { createLink } from './link.js';
 
 const SETTINGS_KEY = 'opsforge.ai.settings';
 const keyName = (provider) => `opsforge.ai.${provider}.key`;
 const MAX_STEPS = 30;          // model turns per prompt before the assistant stops to ask
 const ANTHROPIC_VERSION = '2023-06-01';
+// The map's tools, then the scenario and theme ones.
+const PANEL_TOOLS = [...AI_TOOLS, ...AISC_TOOLS];
 
 /**
  * Claude Opus 5 can decline a request on safety grounds; `fallbacks: "default"`
@@ -181,7 +185,7 @@ class Conversation {
     this.key = key;
     this.model = model;
     this.messages = [];
-    this.system = aiIndexText();
+    this.system = aiIndexText() + AISC_INTRO;
     this.useFallbacks = FALLBACK_MODELS.has(model);
     this.useTopCache = true;
   }
@@ -222,7 +226,7 @@ class Conversation {
       model: this.model,
       max_tokens: 16000,
       system: [{ type: 'text', text: this.system, cache_control: { type: 'ephemeral' } }],
-      tools: AI_TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema })),
+      tools: PANEL_TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema })),
       messages: this.messages,
     };
     // Caches the conversation so far as well as the index, so each step of a
@@ -282,7 +286,7 @@ class Conversation {
     const body = {
       model: this.model,
       messages: [{ role: 'system', content: this.system }, ...this.messages],
-      tools: AI_TOOLS.map(({ name, description, input_schema }) => ({
+      tools: PANEL_TOOLS.map(({ name, description, input_schema }) => ({
         type: 'function', function: { name, description, parameters: input_schema },
       })),
       tool_choice: 'auto',
@@ -325,6 +329,7 @@ class Conversation {
 /** A one-line account of a tool call, for the transcript. */
 function describeCall(name, r) {
   if (!r.ok) return `${name}: ${r.result.error}`;
+  if (AISC_TOOL_NAMES.has(name)) return aiscDescribeCall(name, r);
   const x = r.result;
   switch (name) {
     case 'add_objects': return `Added ${x.added.length} object${x.added.length === 1 ? '' : 's'}${x.group ? ' as a group' : ''}.`;
@@ -353,6 +358,8 @@ function describeCall(name, r) {
  *   blocked()             -> a reason the map cannot be edited right now, or null
  *   saveFile(name, text)  -> hand the person a file
  *   onToggle(open)        -> the panel opened or closed
+ *   studio()              -> the scenario workspace's aiHost(), for the scenario tools
+ *   studioBlocked()       -> a reason the scenario cannot be changed right now, or null
  */
 export function wireAssistant(host) {
   const $ = (id) => document.getElementById(id);
@@ -541,6 +548,13 @@ export function wireAssistant(host) {
 
   // -- chat -------------------------------------------------------------------
   const runTool = (name, input) => {
+    // A scenario or a theme: the studio's open scenario, not the map.
+    if (AISC_TOOL_NAMES.has(name)) {
+      const why = AISC_MUTATING_TOOLS.has(name) ? host.studioBlocked?.() : null;
+      const r = why ? { ok: false, result: { error: why } } : applyScenarioTool(host.studio?.() || null, name, input);
+      add(r.ok ? 'ai-tool' : 'ai-tool bad', describeCall(name, r));
+      return r;
+    }
     const reason = host.blocked();
     if (reason && AI_MUTATING_TOOLS.has(name)) {
       const r = { ok: false, result: { error: reason } };

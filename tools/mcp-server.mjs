@@ -48,6 +48,9 @@ const { parseMap, serializeMap, newMap, mapFileName, nowStamp } = await import(s
 const {
   AI_TOOLS, AI_MUTATING_TOOLS, AI_OBJECT_BUDGET, aiIndex, aiIndexText, applyAiTool, aiDocFromMap, aiDocToMap,
 } = await import(src('ai.js'));
+const {
+  AISC_TOOLS, AISC_TOOL_NAMES, AISC_MUTATING_TOOLS, AISC_INTRO, applyScenarioTool, aiscScenarioGuide, aiscThemeGuide,
+} = await import(src('aiscenario.js'));
 
 const PACKAGE = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
 const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -56,6 +59,7 @@ const args = process.argv.slice(2);
 const rootArg = args.indexOf('--root');
 const ROOT = resolve(rootArg >= 0 && args[rootArg + 1] ? args[rootArg + 1] : process.cwd());
 const MAX_MAP_BYTES = 32 * 1048576;
+const MAX_SCENARIO_BYTES = 1048576;   // the Manager refuses a scenario over 1 MB
 const ALLOW_OVER_BUDGET = args.includes('--allow-over-budget');
 
 /** The engine's document for a map, carrying the budget answer the person gave. */
@@ -96,6 +100,34 @@ function looksLikeMapFile(full) {
   }
 }
 
+// -- the open scenario -----------------------------------------------------------
+// The scenario tools (aiscenario.js) work on a studio; here it is this one
+// scenario in memory, read and written with open_scenario and save_scenario.
+
+let scenario = null;   // { text, fileName, path, dirty }
+
+const fileStudio = {
+  current: () => (scenario ? { text: scenario.text, fileName: scenario.fileName, modId: 0 } : null),
+  open(text, { fileName = '', replace = false } = {}) {
+    if (replace && scenario) Object.assign(scenario, { text, dirty: true, ...(fileName ? { fileName } : {}) });
+    else scenario = { text, fileName, path: null, dirty: true };
+  },
+  // The open map, if any, so a check can say whether it plays the scenario.
+  mapObjects: () => (open ? open.doc.objects.map((o) => ({ type: o.type, props: o.props })) : undefined),
+  manager: () => undefined,
+};
+
+function looksLikeScenarioFile(full) {
+  try {
+    const st = statSync(full);
+    if (!st.isFile() || st.size > MAX_SCENARIO_BYTES) return false;
+    const d = JSON.parse(readFileSync(full, 'utf8'));
+    return !!d && typeof d === 'object' && !Array.isArray(d) && d.version === 1 && d.guid === undefined && d.format === undefined;
+  } catch {
+    return false;
+  }
+}
+
 // -- file tools, on top of the ai.js set --------------------------------------
 
 const FILE_TOOLS = [
@@ -106,7 +138,7 @@ const FILE_TOOLS = [
   },
   {
     name: 'list_map_files',
-    description: 'List Spatial Ops map files (no extension) and .opsprefab files in the maps folder or a folder inside it.',
+    description: 'List Spatial Ops map files (no extension), scenario .json files and .opsprefab files in the maps folder or a folder inside it.',
     input_schema: { type: 'object', properties: { folder: { type: 'string', description: 'Relative to the maps folder. Default: the maps folder itself.' } } },
   },
   {
@@ -127,9 +159,19 @@ const FILE_TOOLS = [
     description: 'Write the open map. Without a path it overwrites the file it came from, or for a new map writes Name_guid (no extension — that is what the game reads) in the maps folder.',
     input_schema: { type: 'object', properties: { path: { type: 'string' } } },
   },
+  {
+    name: 'open_scenario',
+    description: 'Open a scenario .json from the maps folder, for get_scenario, edit_scenario, set_theme and save_scenario. Unsaved changes to the scenario already open are discarded.',
+    input_schema: { type: 'object', required: ['path'], properties: { path: { type: 'string' } } },
+  },
+  {
+    name: 'save_scenario',
+    description: 'Write the open scenario as .json. Without a path it overwrites the file it came from, or writes <id>.json in the maps folder.',
+    input_schema: { type: 'object', properties: { path: { type: 'string' } } },
+  },
 ];
 
-const ALL_TOOLS = [...FILE_TOOLS, ...AI_TOOLS];
+const ALL_TOOLS = [...FILE_TOOLS, ...AI_TOOLS, ...AISC_TOOLS];
 
 function fileTool(name, input) {
   switch (name) {
@@ -137,13 +179,14 @@ function fileTool(name, input) {
       return { text: aiIndexText() };
     case 'list_map_files': {
       const dir = input.folder ? inRoot(input.folder) : ROOT;
-      const out = { folder: relative(ROOT, dir) || '.', maps: [], prefabs: [], folders: [] };
+      const out = { folder: relative(ROOT, dir) || '.', maps: [], scenarios: [], prefabs: [], folders: [] };
       for (const e of readdirSync(dir, { withFileTypes: true })) {
         if (e.name.startsWith('.')) continue;
         const full = join(dir, e.name);
         const rel = relative(ROOT, full).split(sep).join('/');
         if (e.isDirectory()) out.folders.push(rel);
         else if (extname(e.name).toLowerCase() === '.opsprefab') out.prefabs.push(rel);
+        else if (extname(e.name).toLowerCase() === '.json' && looksLikeScenarioFile(full)) out.scenarios.push(rel);
         else if (!extname(e.name) && looksLikeMapFile(full)) out.maps.push(rel);
       }
       return out;
@@ -155,6 +198,31 @@ function fileTool(name, input) {
       const map = parseMap(readFileSync(full, 'utf8'));
       open = { map, doc: docFor(map), path: full, dirty: false };
       return { opened: relative(ROOT, full), name: map.name, objects: map.mapObjects.length };
+    }
+    case 'open_scenario': {
+      const full = inRoot(input.path);
+      if (!existsSync(full)) throw new Error(`No file at ${input.path}.`);
+      if (statSync(full).size > MAX_SCENARIO_BYTES) throw new Error('That file is over 1 MB, which the Manager refuses.');
+      const text = readFileSync(full, 'utf8');
+      scenario = { text, fileName: relative(ROOT, full).split(sep).pop(), path: full, dirty: false };
+      return { opened: relative(ROOT, full), check: applyScenarioTool(fileStudio, 'check_scenario', {}).result };
+    }
+    case 'save_scenario': {
+      if (!scenario) throw new Error('No scenario is open. Use open_scenario or set_scenario first.');
+      let full;
+      if (input.path) full = inRoot(input.path);
+      else if (scenario.path) full = scenario.path;
+      else {
+        let id = '';
+        try { id = String(JSON.parse(scenario.text).id || ''); } catch { /* named below */ }
+        const stem = (scenario.fileName || id || 'scenario').replace(/\.json$/i, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'scenario';
+        full = inRoot(`${stem}.json`);
+      }
+      if (extname(full).toLowerCase() !== '.json') throw new Error('A scenario file ends in .json.');
+      writeFileSync(full, scenario.text, 'utf8');
+      scenario.path = full;
+      scenario.dirty = false;
+      return { saved: relative(ROOT, full), bytes: Buffer.byteLength(scenario.text), note: 'In the Manager: Library → folder icon → SCENARIOS → Add scenario.' };
     }
     default:
       return null;
@@ -195,6 +263,11 @@ async function asyncFileTool(name, input) {
 
 async function callTool(name, input = {}) {
   if (!ALL_TOOLS.some((t) => t.name === name)) return { ok: false, result: { error: `Unknown tool ${name}.` } };
+  if (AISC_TOOL_NAMES.has(name)) {
+    const r = applyScenarioTool(fileStudio, name, input);
+    if (r.ok && AISC_MUTATING_TOOLS.has(name)) r.result = { ...r.result, unsaved_changes: true, note: 'Held in memory: save_scenario writes it.' };
+    return r;
+  }
   try {
     const sync = fileTool(name, input);
     if (sync) return { ok: true, result: sync };
@@ -230,6 +303,8 @@ const RESOURCES = [
   { uri: 'opsforge://guide', name: 'OpsForge guide', description: 'Rules, coordinates, the whole catalog and every rule setting.', mimeType: 'text/markdown' },
   { uri: 'opsforge://index.json', name: 'OpsForge index (JSON)', description: 'The same facts as data.', mimeType: 'application/json' },
   { uri: 'opsforge://map', name: 'Open map', description: 'Summary of the map that is open, if any.', mimeType: 'application/json' },
+  { uri: 'opsforge://scenario-guide', name: 'Scenario guide', description: 'Every part of a Spatial Ops 1.7 scenario, its settings and examples.', mimeType: 'text/markdown' },
+  { uri: 'opsforge://theme-guide', name: 'Theme guide', description: 'Every part of a theme: effects, layers, templates, shapes, surfaces, examples.', mimeType: 'text/markdown' },
 ];
 
 async function handle(msg) {
@@ -245,7 +320,8 @@ async function handle(msg) {
         // The whole guide rather than a pointer to it: clients that pass server
         // instructions to the model then start every session knowing the
         // catalog and the rules, which is the point of connecting.
-        instructions: `Maps folder: ${ROOT}. Open or create a map, edit it with the tools, then save_map.\n\n${aiIndexText()}`,
+        instructions: `Maps folder: ${ROOT}. Open or create a map, edit it with the tools, then save_map. `
+          + `Scenarios: open_scenario or set_scenario, change them with the scenario tools, then save_scenario.\n\n${aiIndexText()}${AISC_INTRO}`,
       });
     }
     case 'ping':
@@ -257,8 +333,9 @@ async function handle(msg) {
           description: t.description,
           inputSchema: t.input_schema,
           annotations: {
-            readOnlyHint: !(AI_MUTATING_TOOLS.has(t.name) || ['save_map', 'make_prefab', 'new_map', 'open_map'].includes(t.name)),
-            destructiveHint: ['delete_objects', 'remove_rule_set', 'save_map'].includes(t.name),
+            readOnlyHint: !(AI_MUTATING_TOOLS.has(t.name) || AISC_MUTATING_TOOLS.has(t.name)
+              || ['save_map', 'make_prefab', 'new_map', 'open_map', 'open_scenario', 'save_scenario'].includes(t.name)),
+            destructiveHint: ['delete_objects', 'remove_rule_set', 'save_map', 'save_scenario'].includes(t.name),
             openWorldHint: false,
           },
         })),
@@ -279,6 +356,8 @@ async function handle(msg) {
       const uri = params?.uri;
       if (uri === 'opsforge://guide') return reply(id, { contents: [{ uri, mimeType: 'text/markdown', text: aiIndexText() }] });
       if (uri === 'opsforge://index.json') return reply(id, { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(aiIndex(), null, 1) }] });
+      if (uri === 'opsforge://scenario-guide') return reply(id, { contents: [{ uri, mimeType: 'text/markdown', text: aiscScenarioGuide() }] });
+      if (uri === 'opsforge://theme-guide') return reply(id, { contents: [{ uri, mimeType: 'text/markdown', text: aiscThemeGuide() }] });
       if (uri === 'opsforge://map') {
         const summary = open ? applyAiTool(open.doc, 'get_map', {}).result : { open: false };
         return reply(id, { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(summary, null, 1) }] });

@@ -16,6 +16,7 @@
 //   project = {
 //     primary,          the design, and the one map that exports as itself
 //     layers: [ ... ],  one per venue
+//     maps: [ ... ],    only when it holds more than one design (see below)
 //   }
 //
 //   layer = {
@@ -80,7 +81,7 @@ import { zipRead, zipWrite } from './zip.js';
 import { BOUNDARY_TYPES } from './packs.js';
 
 export const PROJECT_FORMAT = 'opsforge.project';
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 export const PROJECT_EXT = 'opsproject';
 
 /** Project name -> file name. Same shape as `mapFileName`, different extension. */
@@ -383,6 +384,166 @@ export function projectVariants(project) {
   return [project.primary, ...project.layers.map((l) => buildVariant(project, l))];
 }
 
+// -- More than one map -----------------------------------------------------
+// The other way round from everything above: one hall, and a shelf of maps to
+// play in it. A venue operator preparing ten arenas for the room they have
+// does not want ten projects, each holding the same template; they want the
+// template once and the ten maps beside it, each lined up on its walls.
+//
+// So a project can hold several designs. One is on screen -- it is `primary`
+// and `layers`, exactly as a one-map project has always been, and nothing
+// above this line knows there are others. The rest are *parked*:
+//
+//   project.maps = [ parked, null, parked, ... ]   in the order the list shows
+//   project.current                                where the null is: the one on screen
+//
+//   parked = {
+//     mapText,          the map as the game's own bytes, the way a project file keeps it
+//     ids, editor,      what the text cannot hold: object ids and grouping/locks/hidden
+//     layers,           its own placement in each venue, with its own names and guids
+//     name, guid,       for the list, and the name wins over the text's if renamed
+//     objects,          how many, for the list
+//   }
+//
+// Every design has its own layers, because a placement is a fact about one map
+// in one room -- ten maps in one hall are ten alignments and ten files with ten
+// identities. What they share is the template: the same parsed object stands
+// behind the same venue in every map, which is also how "this venue in every
+// map" is recognised. Templates are only ever read, never edited, so sharing
+// one is safe.
+
+/** How many maps the project holds. */
+export function designCount(project) {
+  return project?.maps?.length || 1;
+}
+
+/** Every map in order, the one on screen included. */
+export function projectDesigns(project) {
+  const maps = project.maps?.length ? project.maps : [null];
+  return maps.map((d, index) => (d
+    ? { index, active: false, name: d.name, guid: d.guid, layers: d.layers || [], parked: d }
+    : {
+      index, active: true, name: project.primary.name, guid: project.primary.guid,
+      layers: project.layers,
+    }));
+}
+
+/**
+ * A parked map as a map again: its own bytes, its ids put back, and the name
+ * the project calls it by, which can have been changed on the export screen
+ * while it was parked.
+ */
+export function unparkMap(d) {
+  const m = parseMap(d.mapText);
+  (d.ids || []).forEach((id, i) => {
+    if (Number.isInteger(id) && m.mapObjects[i]) m.mapObjects[i].id = id;
+  });
+  if (typeof d.name === 'string' && d.name && d.name !== m.name) m.name = d.name;
+  return m;
+}
+
+/** Put a map aside: the record a list entry is, built from the map as it stands. */
+export function parkDesign({ map, mapText, editor = null, layers = [] }) {
+  return {
+    mapText,
+    ids: (map.mapObjects || []).map((o) => (Number.isInteger(o.id) ? o.id : null)),
+    editor,
+    layers,
+    name: map.name,
+    guid: map.guid,
+    objects: (map.mapObjects || []).length,
+  };
+}
+
+/**
+ * The hall's own name inside a venue's map name, or the template's name.
+ *
+ * Venue maps are named `<map>_[<hall>]`, so the hall a person typed when the
+ * venue first came in can be read back off any map's venue -- which is what a
+ * map added later is named with, rather than the template's raw name.
+ */
+export function hallName(layer, designName) {
+  const pre = `${designName}_[`;
+  const n = layer?.name || '';
+  if (n.startsWith(pre) && n.endsWith(']') && n.length > pre.length + 1) return n.slice(pre.length, -1);
+  return layer?.template?.name || 'Venue';
+}
+
+/**
+ * Add maps to a project, each placed in every venue the map on screen is in.
+ *
+ * Each gets a layer per venue: the same template, a guid minted here and kept,
+ * a name built from the new map and the hall's own name, and no placement yet
+ * -- a design that has never been lined up in a room is drawn ghosted there
+ * until it is. Returns the parked records, in the order given.
+ */
+export function addDesigns(project, designs) {
+  if (!project.maps?.length) {
+    project.maps = [null];
+    project.current = 0;
+  }
+  const halls = project.layers.map((l) => ({ template: l.template, hall: hallName(l, project.primary.name) }));
+  const added = [];
+  for (const { map, mapText } of designs) {
+    const rec = parkDesign({ map, mapText });
+    // Nothing names these objects yet -- no venue has detached any -- so the
+    // ids the map is parked with are left for the viewport to mint when the
+    // map is first opened.
+    rec.ids = [];
+    rec.layers = halls.map(({ template, hall }) => newLayer({
+      name: venueMapName(map.name, hall), guid: newGuid(), template,
+    }));
+    project.maps.push(rec);
+    added.push(rec);
+  }
+  return added;
+}
+
+/**
+ * Every file an export could write, map by map: each map as itself, then each
+ * of its venues. `own` marks the map-as-itself entries, which an export writes
+ * only when asked (`ownFiles`) -- or always, for a map that is in no venue,
+ * since it has nothing else to be.
+ *
+ * Parked maps are parsed here, so this is for an export or its dialog, not for
+ * anything that runs on every edit; `exportFileCount` is the cheap answer.
+ */
+export function projectFiles(project) {
+  const out = [];
+  for (const d of projectDesigns(project)) {
+    const primary = d.active ? project.primary : unparkMap(d.parked);
+    const one = { primary, layers: d.layers, templateWalls: project.templateWalls };
+    out.push({ design: d, layer: null, map: primary, own: true });
+    for (const l of d.layers) out.push({ design: d, layer: l, map: buildVariant(one, l), own: false });
+  }
+  return out;
+}
+
+/** Whether an export writes this entry of `projectFiles`. */
+export function writesFile(project, f) {
+  return !f.own || project.ownFiles !== false || !f.design.layers.length;
+}
+
+/** What an export writes, as maps. One map with no venues is exactly `[primary]`. */
+export function exportedFiles(project) {
+  return projectFiles(project).filter((f) => writesFile(project, f)).map((f) => f.map);
+}
+
+/** How many files an export writes, without building any of them. */
+export function exportFileCount(project) {
+  let n = 0;
+  for (const d of projectDesigns(project)) {
+    n += d.layers.length;
+    if (project.ownFiles !== false || !d.layers.length) n += 1;
+  }
+  return n;
+}
+
+/** Every venue layer in the project, across every map. */
+export function allLayers(project) {
+  return projectDesigns(project).flatMap((d) => d.layers);
+}
+
 // -- Does it fit in the room ------------------------------------------------
 // The one thing about a venue that cannot be seen from the editor and cannot
 // be fixed on site: whether the design, stood where this hall stands it,
@@ -492,6 +653,7 @@ export function objectsOutsidePlaySpace(map, mask) {
 const MAP_ENTRY = 'map';
 const MANIFEST_ENTRY = 'project.json';
 const templateEntry = (layer) => `templates/${layer.id}`;
+const parkedEntry = (i) => `maps/${i}`;
 
 /** Take the layer id counter past anything a file brought in. */
 function adoptLayerIds(layers) {
@@ -508,6 +670,11 @@ function adoptLayerIds(layers) {
  * which the game's format has no room for -- the same sidecar a checkpoint
  * carries, and the reason a project restores an afternoon's arena rather than
  * four hundred loose objects.
+ *
+ * A project holding more than one map (version 2) lists the others under
+ * `maps`, in the order the editor shows them, with `null` where the map in
+ * `map` stands. A template the maps share is written once: ten maps in one
+ * hall are ten placements against one room, not ten copies of it.
  */
 export async function writeProjectArchive(project, { editor = null, scenarios = [] } = {}) {
   // Scenarios (Spatial Ops 1.7) travel beside the map, never in it: each as
@@ -518,20 +685,23 @@ export async function writeProjectArchive(project, { editor = null, scenarios = 
     fileName: String(x.fileName || ''), modId: Number(x.modId) || 0, contentId: /^[0-9a-f]{32}$/.test(x.contentId || '') ? x.contentId : '',
     text: x.text,
   }));
-  const manifest = {
-    format: PROJECT_FORMAT,
-    version: PROJECT_VERSION,
-    map: {
-      file: MAP_ENTRY,
-      // In file order, so index i names the object at index i.
-      ids: (project.primary.mapObjects || []).map((o) => o.id ?? null),
-      editor,
-    },
-    layers: project.layers.map((l) => ({
+
+  // One entry per distinct template text, named for the first layer to use it.
+  const templateFiles = [];
+  const byText = new Map();
+  const layerRecord = (l) => {
+    const text = serializeMap(l.template);
+    let entry = byText.get(text);
+    if (!entry) {
+      entry = templateEntry(l);
+      byText.set(text, entry);
+      templateFiles.push({ name: entry, data: text });
+    }
+    return {
       id: l.id,
       name: l.name,
       guid: l.guid,
-      template: templateEntry(l),
+      template: entry,
       offset: l.offset,
       yaw: l.yaw,
       placed: !!l.placed,
@@ -540,20 +710,45 @@ export async function writeProjectArchive(project, { editor = null, scenarios = 
       // records rather than as a map -- which is also how they keep the editor
       // state a map file could not hold.
       objects: l.objects || [],
-    })),
+    };
+  };
+
+  const several = (project.maps || []).some(Boolean);
+  const parked = several
+    ? project.maps.map((d, i) => (d ? {
+      file: parkedEntry(i),
+      name: String(d.name ?? ''),
+      ids: d.ids || [],
+      editor: d.editor || null,
+      layers: (d.layers || []).map(layerRecord),
+    } : null))
+    : null;
+
+  const manifest = {
+    format: PROJECT_FORMAT,
+    // 1 for everything a one-map project is, so an editor from before several
+    // maps reads it as it always did; 2 only when there are maps it would drop.
+    version: several ? 2 : 1,
+    map: {
+      file: MAP_ENTRY,
+      // In file order, so index i names the object at index i.
+      ids: (project.primary.mapObjects || []).map((o) => o.id ?? null),
+      editor,
+    },
+    layers: project.layers.map(layerRecord),
+    ...(parked ? { maps: parked } : {}),
     // Written only when off, so a project that never touched the tick reads
     // the same in an editor that predates it.
     ...(project.templateWalls === false ? { templateWalls: false } : {}),
+    ...(project.ownFiles === false ? { ownFiles: false } : {}),
     ...(scenarioEntries.length ? { scenarios: scenarioEntries.map(({ text, ...rest }) => rest) } : {}),
   };
 
   return zipWrite([
     { name: MANIFEST_ENTRY, data: JSON.stringify(manifest) },
     { name: MAP_ENTRY, data: serializeMap(project.primary) },
-    ...project.layers.map((l) => ({
-      name: templateEntry(l),
-      data: serializeMap(l.template),
-    })),
+    ...(several ? project.maps.map((d, i) => (d ? { name: parkedEntry(i), data: d.mapText } : null)).filter(Boolean) : []),
+    ...templateFiles,
     ...scenarioEntries.map((x) => ({ name: x.file, data: x.text })),
   ]);
 }
@@ -561,6 +756,9 @@ export async function writeProjectArchive(project, { editor = null, scenarios = 
 /**
  * Read one back. Returns the pieces rather than a live project: the map has to
  * go through the editor's own ingest, which is `app.js`'s business.
+ *
+ * `maps` is null for a one-map project, and otherwise the list as written:
+ * parked records, and `null` at `current` for the map in `mapText`.
  *
  * Throws with a reason on anything that is not one of these, because the file
  * picker that reaches here also accepts maps, and "nothing happened" is the
@@ -588,9 +786,18 @@ export async function readProjectArchive(arrayBuffer) {
   const mapText = byName.get(manifest.map?.file || MAP_ENTRY);
   if (!mapText) throw new Error('the map is missing from that project');
 
-  const layers = (manifest.layers || []).map((l) => {
-    const templateText = byName.get(l.template);
-    if (!templateText) throw new Error(`the template for "${l.name}" is missing`);
+  // Parsed once per entry, so every map's layer for one hall holds the same
+  // template -- which is what tells the editor it is the same venue.
+  const templates = new Map();
+  const readLayer = (l) => {
+    const entry = typeof l?.template === 'string' ? l.template : '';
+    let template = templates.get(entry);
+    if (!template) {
+      const templateText = byName.get(entry);
+      if (!templateText) throw new Error(`the template for "${l?.name}" is missing`);
+      template = parseMap(templateText);
+      templates.set(entry, template);
+    }
     // The id and guid both end up in file names on the way back out — the id
     // as an entry in the next project archive, the guid in every venue's map
     // file — so anything but their own shapes is replaced rather than trusted.
@@ -599,18 +806,50 @@ export async function readProjectArchive(arrayBuffer) {
       id: /^l\d+$/.test(l.id || '') ? l.id : null,
       name: String(l.name ?? ''),
       guid: isGuidN(l.guid) ? l.guid : newGuid(),
-      template: parseMap(templateText),
+      template,
       offset: l.offset || { x: 0, y: 0, z: 0 },
       yaw: l.yaw || 0,
       placed: !!l.placed,
       detached: l.detached || [],
       objects: l.objects || [],
     };
-  });
-  adoptLayerIds(layers);
+  };
+
+  const layers = (manifest.layers || []).map(readLayer);
+
+  let maps = null;
+  let current = 0;
+  if (Array.isArray(manifest.maps) && manifest.maps.length) {
+    maps = [];
+    let seenCurrent = false;
+    for (const d of manifest.maps) {
+      if (d === null) {
+        // One place for the map in `map`; a second null is not a map at all.
+        if (!seenCurrent) { current = maps.length; maps.push(null); seenCurrent = true; }
+        continue;
+      }
+      const text = typeof d?.file === 'string' ? byName.get(d.file) : undefined;
+      if (typeof text !== 'string') throw new Error(`the map "${d?.name ?? ''}" is missing from that project`);
+      const parsed = parseMap(text);
+      maps.push({
+        mapText: text,
+        ids: Array.isArray(d.ids) ? d.ids : [],
+        editor: d.editor || null,
+        layers: (d.layers || []).map(readLayer),
+        name: String(d.name || parsed.name || ''),
+        guid: parsed.guid,
+        objects: parsed.mapObjects.length,
+      });
+    }
+    if (!seenCurrent) { current = 0; maps.unshift(null); }
+    if (maps.length < 2) maps = null;
+  }
+
+  const every = [...layers, ...(maps || []).flatMap((d) => (d ? d.layers : []))];
+  adoptLayerIds(every);
   // Minted after adopting, so a fresh id never collides with a kept one.
   const seen = new Set();
-  for (const l of layers) {
+  for (const l of every) {
     if (!l.id || seen.has(l.id)) l.id = `l${layerSeq++}`;
     seen.add(l.id);
   }
@@ -628,6 +867,7 @@ export async function readProjectArchive(arrayBuffer) {
 
   return {
     mapText, ids: manifest.map?.ids || [], editor: manifest.map?.editor || null, layers,
-    templateWalls: manifest.templateWalls !== false, scenarios,
+    templateWalls: manifest.templateWalls !== false, ownFiles: manifest.ownFiles !== false,
+    maps, current: maps ? current : 0, scenarios,
   };
 }

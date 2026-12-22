@@ -25,6 +25,7 @@ import { SCN_MODES, SCN_MANAGERS, SCN_MANAGER_LATEST } from './scenarioschema.js
 import { validateScenario, scenarioSummary } from './scenariocheck.js';
 import { checkScenario } from './scenario.js';
 import { drawWordmark } from './wordmark.js';
+import { SCENARIO_TEMPLATES } from './aiscenario.js';
 import {
   modioToken, modioCachedUsername, modioSearchTagged, modioMyTagged, modioFetchModFiles, modioBlobOf,
   modioPublishScenario, modioListingProblem, modioUrlOrNull, SCENARIO_TAG, MODIO_NAME_MAX, MODIO_SUMMARY_MAX,
@@ -36,74 +37,8 @@ const SCU_MANAGER = 'opsforge.scenario.manager';
 const SCU_MAX_KEPT = 40;
 const SCU_MODE_NAME = Object.fromEntries(SCN_MODES.map((m) => [m.id, m.name]));
 
-// -- templates ----------------------------------------------------------------
-// The first four are the Manager's scenario authoring guide's own examples
-// (§7.1); the rest are short patterns the guide describes, written out.
-export const SCENARIO_TEMPLATES = [
-  { id: 'blank', name: 'Blank', note: 'Version 1 and nothing else: runs in any mode and changes nothing.',
-    data: { version: 1, id: 'my-scenario', name: 'My scenario', author: '', description: '' } },
-  { id: 'clock-rounds', name: 'Three rounds on the clock', note: 'Team Deathmatch, 15 minutes split into three rounds; the team that scores more in a round wins it. From the guide.',
-    data: { version: 1, id: 'tdm-three-rounds', name: 'Three rounds', title: 'Three Rounds',
-      modes: { TeamDeathMatch: { rules: { GameDuration: 900 }, rounds: { count: 3 } } } } },
-  { id: 'wipe-rounds', name: 'Five rounds, wipe-out', note: 'Team Deathmatch: a round ends when one team is wiped out, the dead stay out until the next. From the guide.',
-    data: { version: 1, id: 'tdm-rounds', name: 'TDM rounds', title: 'Five Rounds',
-      modes: { TeamDeathMatch: { rules: { GameDuration: 43200 }, scoring: { kill: 100 }, rounds: { count: 5 }, overrideMatchEnd: true } },
-      counters: { roundsPlayed: { per: 'match' }, roundOver: { per: 'match' } },
-      triggers: [
-        { onEvent: 'GameStart', actions: [{ action: 'setRespawn', target: 'everyone', allowed: false, message: 'Out until the next round' }] },
-        { onEvent: 'PlayerDeath', delay: 7, conditions: [{ condition: 'teamAlive', value: 0 }, { condition: 'counter', name: 'roundOver', value: 0 }],
-          actions: [{ action: 'showCountdown' }, { action: 'revive', target: 'everyone', delay: 3 }, { action: 'resetCounter', name: 'roundOver' }] },
-        { onEvent: 'PlayerDeath', conditions: [{ condition: 'teamAlive', value: 0 }, { condition: 'counter', name: 'roundOver', value: 0 }],
-          actions: [{ action: 'endRound', teamBy: 'alive' }, { action: 'showMessage', teamBy: 'alive', title: 'victory', text: 'Round won' },
-            { action: 'showMessage', teamOf: 'victim', title: 'defeat', text: 'Round lost' }, { action: 'addCounter', name: 'roundOver' },
-            { action: 'addCounter', name: 'roundsPlayed' }] },
-        { onEvent: 'PlayerDeath', conditions: [{ condition: 'counter', name: 'roundOver', value: 1 }, { condition: 'counter', name: 'roundsPlayed', compare: '>=', value: 5 }],
-          actions: [{ action: 'endMatch' }] },
-      ] } },
-  { id: 'first-to-three', name: 'First to three rounds', note: 'Team Deathmatch: wipe-out rounds, and the first team to win three wins the match. From the guide.',
-    data: { version: 1, id: 'tdm-permadeath-rounds', name: 'First to three', title: 'First To Three',
-      modes: { TeamDeathMatch: { rules: { GameDuration: 43200 }, rounds: { standing: ['roundsWon'] }, overrideMatchEnd: true } },
-      counters: { roundOver: { per: 'match' }, wins: { per: 'team' } },
-      triggers: [
-        { onEvent: 'GameStart', actions: [{ action: 'setRespawn', target: 'everyone', allowed: false, message: 'Out until the next round' }] },
-        { onEvent: 'PlayerDeath', delay: 7, conditions: [{ condition: 'teamAlive', value: 0 }, { condition: 'counter', name: 'roundOver', value: 0 }],
-          actions: [{ action: 'showCountdown' }, { action: 'revive', target: 'everyone', delay: 3 }, { action: 'resetCounter', name: 'roundOver' }] },
-        { onEvent: 'PlayerDeath', conditions: [{ condition: 'teamAlive', value: 0 }, { condition: 'counter', name: 'roundOver', value: 0 }],
-          actions: [{ action: 'endRound', teamBy: 'alive' }, { action: 'showMessage', teamBy: 'alive', title: 'victory', text: 'Round won' },
-            { action: 'showMessage', teamOf: 'victim', title: 'defeat', text: 'Round lost' }, { action: 'addCounter', name: 'wins', teamBy: 'alive' },
-            { action: 'addCounter', name: 'roundOver' }] },
-        { onEvent: 'PlayerDeath', conditions: [{ condition: 'counter', name: 'roundOver', value: 1 }, { condition: 'counter', name: 'wins', team: 1, compare: '>=', value: 3 }],
-          actions: [{ action: 'endMatch' }] },
-        { onEvent: 'PlayerDeath', conditions: [{ condition: 'counter', name: 'roundOver', value: 1 }, { condition: 'counter', name: 'wins', team: 2, compare: '>=', value: 3 }],
-          actions: [{ action: 'endMatch' }] },
-      ] } },
-  { id: 'loadout', name: 'Starting loadout', note: 'Team Deathmatch with holsters: each team starts with a handgun, a grenade and a shotgun.',
-    data: { version: 1, id: 'loadout', name: 'Starting loadout',
-      modes: { TeamDeathMatch: { rules: { WeaponSource: ['Spawners', 'Holsters'] },
-        scopes: [
-          { scopeType: 'team', id: 1, holsters: { waistLeft: 'Handgun', chestLeft: 'Grenade', backRight: 'Shotgun' } },
-          { scopeType: 'team', id: 2, holsters: { waistLeft: 'Handgun', chestLeft: 'Grenade', backRight: 'Shotgun' } },
-        ] } } } },
-  { id: 'medic', name: 'A medic on each team', note: 'Team Deathmatch: whoever runs the match gives one player on each team the Medic role; medics start with health kits and more health.',
-    data: { version: 1, id: 'medics', name: 'Medics',
-      modes: { TeamDeathMatch: { rules: { WeaponSource: ['Spawners', 'Holsters'] },
-        scopes: [{ scopeType: 'scenarioTag', id: 'medic', label: 'Medic', required: true, maxPlayers: 1,
-          stats: { healthMultiplier: 1.5 }, holsters: { chestLeft: 'Healthpack', chestRight: 'Healthpack' } }] } } } },
-  { id: 'waves', name: 'Survival waves', note: 'Co-op Survival: waves on a spawn budget that grows each wave and with each player.',
-    data: { version: 1, id: 'growing-waves', name: 'Growing waves',
-      modes: { Survival: { waves: {
-        base: { waveType: 'distributed', spawnBudget: 6, distribution: { Handgun: 3, SMG: 2, Shotgun: 1 } },
-        scaler: [
-          { count: 'waves', parameter: 'spawnBudget', operation: 'additive', value: 3 },
-          { count: 'allPlayers', parameter: 'spawnBudget', operation: 'additive', value: 2 },
-        ],
-        waves: { 5: { waveType: 'botGroups', botGroups: [{ botTypes: { SMG: 6 } }, { botTypes: { Helicopter: 1 }, startAfter: 'cleared' }] } },
-      } } } } },
-  { id: 'label-spawn', name: 'Bots around a label', note: 'Team Deathmatch: two enemy bots appear around every object labelled "north" when the match starts. Label an object north in the inspector.',
-    data: { version: 1, id: 'north-ambush', name: 'North ambush',
-      modes: { TeamDeathMatch: {} },
-      triggers: [{ onEvent: 'GameStart', actions: [{ action: 'spawnBot', team: 2, type: 'SMG', count: 2, position: 'label', label: 'north', radius: 2, minRadius: 0.5 }] }] } },
-];
+// The templates (New…, and the examples on the start page) are in aiscenario.js,
+// so the OpsForge link can hand them to a model too.
 
 const scuIsObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const scuPretty = (d) => `${JSON.stringify(d, null, 2)}\n`;
@@ -424,13 +359,21 @@ export function createScenarioWorkspace(deps) {
       : `Saved ${name}, but the Manager would refuse it as it is: ${st.result?.errors[0]?.message || ''}`, !st.result?.ok);
   }
 
-  async function openFile(file) {
+  /**
+   * Open a scenario file in the studio, on Review: what the Manager would
+   * refuse, then every setting, each a click from its step. `text` when the
+   * caller has already read it (a file dropped on the map, or its Open).
+   */
+  async function openFile(file, text) {
     if (!file) return;
     if (file.size > 1048576) { toast(`${file.name} is over 1 MB; the Manager refuses it.`, true); return; }
-    const text = await file.text();
+    if (typeof text !== 'string') text = await file.text();
     openText(text, { fileName: file.name });
+    st.section = 'review';
+    openEditor();
+    if (st.studio) { renderEditor(); deps.onSection?.('review'); }
     const r = st.result;
-    toast(r.ok ? `${file.name}: the Manager would accept it.` : `${file.name}: ${r.errors[0].message}`, !r.ok);
+    toast(r.ok ? `${file.name}: the Manager would accept it. Change it step by step, or in The file.` : `${file.name}: ${r.errors[0].message}`, !r.ok);
   }
 
   function openNewDialog() {
@@ -790,7 +733,29 @@ export function createScenarioWorkspace(deps) {
     addSections(list) { extras.push(...list); if (st.editorOpen) renderEditor(); },
     /** `fn()` runs whenever a different scenario opens. */
     onOpen(fn) { openHooks.push(fn); },
-    setStudio, openEditor, saveFile, openPublishDialog,
+    setStudio, openEditor, saveFile, openPublishDialog, openFile,
+    /**
+     * The assistant's way in (aiscenario.js): read the open scenario, open a
+     * new one or write over it, in the studio where the person sees it.
+     */
+    aiHost() {
+      return {
+        current: () => (st.key ? { text: st.text, fileName: st.fileName, modId: st.modId } : null),
+        open(text, { fileName = '', replace = false } = {}) {
+          if (replace && st.key) {
+            if (fileName) st.fileName = fileName;
+            setText(text);
+          } else {
+            openText(text, { fileName });
+            st.section = 'review';
+          }
+          openEditor();
+          if (st.studio) { renderEditor(); deps.onSection?.(st.section); }
+        },
+        mapObjects: deps.mapObjects,
+        manager: () => st.manager,
+      };
+    },
     go(section) { st.section = section; if (st.editorOpen) renderEditor(); },
     /** A scenario made elsewhere (a restyle): open it at `section`. */
     openGenerated(text, section = 'about') { openText(text); st.section = section; renderEditor(); deps.onSection?.(section); },

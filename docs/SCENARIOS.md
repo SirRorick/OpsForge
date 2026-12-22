@@ -65,6 +65,24 @@ ready-made events, `src/scenariobuilder.js` the steps, `src/scenarioui.js` the
 workspace around them and `src/studio.js` the studio. The guide is the last word: a
 file this accepts and the Manager refuses is a bug here.
 
+A scenario file also opens from the top bar's **Open → A scenario**, or dropped
+on the page, and lands on **Review**.
+
+### With an AI model
+
+The AI panel, Claude Desktop through the link, and the MCP server
+(`tools/mcp-server.mjs`) can all write scenarios. `src/aiscenario.js` is
+what they are given: a guide to the format generated from the same tables as
+the steps above (`get_scenario_guide`, by topic, or the resource
+`opsforge://scenario-guide`), the check (`check_scenario`, the same check as
+the studio's, plus whether the map runs it), and `get_scenario`,
+`set_scenario` and `edit_scenario` on the scenario in the studio. An edit
+names a value by its path (`modes.Survival.waves[0].count`) and a set of
+edits applies whole or not at all. The ready-made templates and events are its
+examples, each held to zero errors by the tests. The model never saves or
+publishes; the MCP server adds `open_scenario` and `save_scenario` for a
+`.json` in its own folder.
+
 ## The play test
 
 **Try it ▶** plays the scenario on the map you have open, in the browser,

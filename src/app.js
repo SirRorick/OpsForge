@@ -29,12 +29,15 @@ import {
   INT, BOOL, ENUM, FLAGS,
 } from './rules.js';
 import { createScenarioWorkspace } from './scenarioui.js';
+import { SCN_TOP_KEYS, SCN_MAX_BYTES } from './scenarioschema.js';
 import { createStudio } from './studio.js';
 import { openSkinDialog } from './skinui.js';
 import {
   newProject, newLayer, rebaseLayers, projectVariants, venueMapName, duplicateName, droppedTemplateWalls,
   writeProjectArchive, readProjectArchive, projectFileName, identifyObjects, nextObjectId,
   objectsOutsidePlaySpace, paintedCells, isBoundaryObject, PROJECT_EXT,
+  addDesigns, parkDesign, projectDesigns, projectFiles, exportedFiles, exportFileCount, writesFile,
+  designCount, allLayers, hallName,
 } from './project.js';
 import {
   straighteningTransform, straightenPoint, straightenQuaternion, straightenMapObject,
@@ -1382,6 +1385,12 @@ function assistantHost() {
       $('stage').classList.toggle('ai-open', open);
       $('b-ai').classList.toggle('on', open);
     },
+    // The scenario and theme tools work on the studio's open scenario.
+    studio: () => scenarioWs?.aiHost() || null,
+    studioBlocked() {
+      if (vp.previewing) return 'The person is in the play test or walking the map in Preview. Ask them to press Esc first.';
+      return null;
+    },
   };
 }
 
@@ -1518,8 +1527,8 @@ function wireToolbar() {
       body: `This clears the ${vp.objects.length} object${vp.objects.length === 1 ? '' : 's'} on `
         + 'screen and everything set against them. A checkpoint of the current map is taken first, '
         + 'so you can get back to it from the Map tab.'
-        + (project?.layers.length
-          ? ` The ${project.layers.length} venue layers go too: an alignment is a placement of `
+        + (heldWords()
+          ? ` ${heldWords()} go too: an alignment is a placement of `
             + 'one particular design, and this is about to be a different one.'
           : ''),
       confirmLabel: 'New map',
@@ -4589,14 +4598,30 @@ async function openFile(file) {
   // project the same, which is also how one can simply be dropped on the page.
   if (looksLikePrefab(file)) return importPrefabFile(file);
   if (looksLikeProject(file)) return importProjectFile(file);
+  // A scenario is JSON as well: it opens in the studio rather than failing as a map.
+  const small = file.size <= SCN_MAX_BYTES ? await file.text() : null;
+  if (small !== null && looksLikeScenarioText(small)) return scenarioWs?.openFile(file, small);
   confirmDroppingVenues(async () => {
     try {
-      await loadMapText(await file.text(), file.name);
+      await loadMapText(small ?? await file.text(), file.name);
     } catch (err) {
       console.error(err);
       toast(`Could not read that file: ${err.message}`, true);
     }
   });
+}
+
+/**
+ * True for a scenario file rather than a map. Every map carries a guid and a
+ * scenario never does; a scenario has at least one of its own top-level keys.
+ */
+function looksLikeScenarioText(text) {
+  if (!/^\s*\{/.test(text)) return false;
+  let d;
+  try { d = JSON.parse(text); } catch { return false; }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  if ('guid' in d || 'navCloud' in d || 'ruleSets' in d || 'format' in d) return false;
+  return SCN_TOP_KEYS.some((k) => k !== 'version' && k in d);
 }
 
 /** True for a project file rather than a map, before reading it. */
@@ -4611,11 +4636,11 @@ const looksLikeProject = (file) => (file.name || '').toLowerCase().endsWith(`.${
  * the way to keep them is named in the question rather than left to be known.
  */
 function confirmDroppingVenues(then) {
-  const n = project?.layers.length || 0;
-  if (!n) return void then();
+  const held = heldWords();
+  if (!held) return void then();
   confirmDialog({
     title: 'Open this over the venues?',
-    body: `${n} venue${n === 1 ? '' : 's'} ${n === 1 ? 'is' : 'are'} loaded, and a different map `
+    body: `${held} ${designCount(project) > 1 || allLayers(project).length > 1 ? 'are' : 'is'} loaded, and a different map `
       + 'is a different design for them to be alignments of, so they go with this one. If you want '
       + 'them back, cancel and use Export project first — that is the only thing that keeps them.',
     confirmLabel: 'Open anyway',
@@ -4623,12 +4648,28 @@ function confirmDroppingVenues(then) {
   });
 }
 
+/**
+ * What a project holds beyond the map on screen, in words, or '' when nothing:
+ * "The 3 venue layers", "The 4 maps and their 4 venue layers".
+ */
+function heldWords() {
+  if (!project) return '';
+  const maps = designCount(project);
+  const layers = allLayers(project).length;
+  if (maps > 1) {
+    return `The ${maps} maps${layers ? ` and their ${layers} venue layer${layers === 1 ? '' : 's'}` : ''}`;
+  }
+  return layers ? `The ${layers} venue layer${layers === 1 ? '' : 's'}` : '';
+}
+
 /** `#b-open` — a file on this computer, or a map from the Spatial Ops library. */
 function openSourceChooser() {
   openDialog({
-    title: 'Open a map',
-    body: 'From a file the game or this editor wrote, or from the maps other players have published.',
+    title: 'Open',
+    body: 'A map from a file the game or this editor wrote, or from the maps other players have published. '
+      + 'Or a scenario file (.json), which opens in the studio to read and change step by step.',
     actions: [
+      { label: 'A scenario', ghost: true, run: () => $('scenariopick').click() },
       { label: 'From this computer', ghost: true, run: () => openFromDisk() },
       { label: 'Mod.io Library', run: () => openLibraryBrowser() },
     ],
@@ -4652,11 +4693,12 @@ function openFromDisk() {
   if (!lbeOn()) return void $('filepick').click();
   openDialog({
     title: 'Open from this computer',
-    body: 'A map on its own, a project to pick up where it was left, or a map together with '
-      + 'the venues it will be played in.',
+    body: 'A map on its own, a project to pick up where it was left, a map together with '
+      + 'the venues it will be played in, or a venue together with the maps to play in it.',
     actions: [
       { label: 'A map', ghost: true, run: () => $('filepick').click() },
       { label: 'A project', ghost: true, run: () => $('projectpick').click() },
+      { label: 'Venue and maps', ghost: true, run: () => openVenueMapsImport() },
       { label: 'Map and venues', run: () => openVenueImport() },
     ],
   });
@@ -4676,13 +4718,15 @@ async function importProjectFile(file) {
 
 async function importProjectBuffer(buffer, sourceName) {
   try {
-    const { mapText, ids, editor, layers, templateWalls, scenarios } = await readProjectArchive(buffer);
+    const { mapText, ids, editor, layers, templateWalls, ownFiles, maps, current: at, scenarios } = await readProjectArchive(buffer);
     scenarioWs?.loadProjectScenarios(scenarios);
     await loadMapText(mapText, sourceName);
     applyProjectIds(ids);
     applyEditorState(editor);
     project.layers = layers;
     project.templateWalls = templateWalls;
+    project.ownFiles = ownFiles;
+    if (maps) { project.maps = maps; project.current = at; }
     // A baseline taken after all of that, so the first Ctrl+Z does not quietly
     // undo the identities and the grouping that were just put back.
     undoStack = []; redoStack = []; current = snapshot();
@@ -4690,9 +4734,11 @@ async function importProjectBuffer(buffer, sourceName) {
 
     const n = layers.length;
     const unplaced = layers.filter((l) => !l.placed).length;
+    const others = designCount(project) - 1;
     toast(`${map.name} — ${vp.objects.length} objects, ${n} venue${n === 1 ? '' : 's'}`
       + (unplaced ? `, ${unplaced} still to be aligned` : ', all aligned')
-      + '. Changes to the map reach every one of them.', unplaced > 0);
+      + '. Changes to the map reach every one of them.'
+      + (others ? ` ${others} more map${others === 1 ? '' : 's'} in the venue list.` : ''), unplaced > 0);
   } catch (err) {
     console.error(err);
     toast(`Could not read that project: ${err.message}`, true);
@@ -4739,8 +4785,10 @@ async function writeProjectFile() {
 
     $('st-file').textContent = name;
     takeCheckpoint('export');
-    const n = project.layers.length;
-    toast(`Saved ${name} — the map and ${n} venue${n === 1 ? '' : 's'}. Open it again to carry `
+    const n = allLayers(project).length;
+    const maps = designCount(project);
+    toast(`Saved ${name} — ${maps > 1 ? `${maps} maps` : 'the map'} and ${n} venue `
+      + `file${n === 1 ? '' : 's'}. Open it again to carry `
       + 'on, and the venues keep the identities they already have on the headsets.');
   } catch (err) {
     console.error(err);
@@ -4765,7 +4813,7 @@ async function writeProjectFile() {
  * has been typed in is never asked about again, and typing does not re-render,
  * so the box is never torn out from under the cursor that is still in it.
  */
-function templatePicker({ addLabel = 'Add venues', nameFor }) {
+function templatePicker({ addLabel = 'Add venues', nameFor, placeholder = 'Name the map this venue exports as' }) {
   const templates = [];   // { file, map, name, touched }
   const el = document.createElement('div');
 
@@ -4819,7 +4867,7 @@ function templatePicker({ addLabel = 'Add venues', nameFor }) {
       name.className = 'vname';
       name.type = 'text';
       name.value = t.name;
-      name.placeholder = 'Name the map this venue exports as';
+      name.placeholder = placeholder;
       name.oninput = () => { t.name = name.value; t.touched = true; };
 
       line.append(file, kill, name);
@@ -4986,6 +5034,255 @@ function openVenueImport() {
   });
 }
 
+/**
+ * The other way round: a venue, and the maps to be played in it.
+ *
+ * The same two kinds of file as Map and venues, asked for in the order a venue
+ * operator has them -- the hall they are preparing, and the shelf of arenas
+ * going into it. Each map is placed in every hall chosen here, each placement
+ * is its own file with its own identity, and the first map is the one on
+ * screen afterwards; the list beside the venues switches between them.
+ *
+ * A hall is named here rather than a file, because there are as many files per
+ * hall as there are maps: each map's file for it is `<map>_[<hall>]`, and the
+ * export screen is where any one of them can still be renamed.
+ */
+function openVenueMapsImport() {
+  const body = document.createElement('div');
+
+  const intro = document.createElement('p');
+  intro.textContent = 'A venue template is a hall, exported from a headset standing in it. Each '
+    + 'map chosen here is placed in every venue, and each placement is a playable file of its own, '
+    + 'lined up on that hall\u2019s walls by itself. The venue list in the toolbar then holds '
+    + 'every map, each with its venues under it.';
+  body.appendChild(intro);
+
+  const picker = templatePicker({
+    addLabel: 'Choose venues',
+    nameFor: (t) => t.map.name,
+    placeholder: 'Name this hall',
+  });
+  body.appendChild(picker.el);
+
+  // The maps, the same kind of list without the names: a map is named already.
+  const maps = [];   // { file, map, text }
+  const mapRow = document.createElement('div');
+  mapRow.className = 'vrow';
+  mapRow.style.marginTop = '12px';
+  const mapCount = document.createElement('div');
+  mapCount.className = 'vfile';
+  const mapAdd = document.createElement('button');
+  mapAdd.className = 'btn ghost';
+  mapAdd.textContent = 'Choose maps';
+  mapAdd.onclick = () => $('designpick').click();
+  mapRow.append(mapCount, mapAdd);
+  body.appendChild(mapRow);
+  const mapStatus = document.createElement('p');
+  mapStatus.className = 'hint';
+  mapStatus.style.margin = '6px 0 0';
+  body.appendChild(mapStatus);
+  const mapList = document.createElement('div');
+  mapList.className = 'scroll';
+  mapList.style.cssText = 'max-height:30vh;margin-top:4px';
+  body.appendChild(mapList);
+
+  const renderMaps = () => {
+    mapList.innerHTML = '';
+    for (const m of maps) {
+      const line = document.createElement('div');
+      line.className = 'vrow';
+      const name = document.createElement('div');
+      name.className = 'vfile';
+      name.textContent = `${m.map.name} — ${m.map.mapObjects.length} objects`;
+      name.title = m.file;
+      const kill = document.createElement('button');
+      kill.className = 'kill';
+      kill.textContent = '×';
+      kill.title = 'Leave this map out';
+      kill.onclick = () => { maps.splice(maps.indexOf(m), 1); renderMaps(); };
+      line.append(name, kill);
+      mapList.appendChild(line);
+    }
+    mapCount.textContent = maps.length
+      ? `${maps.length} map${maps.length === 1 ? '' : 's'}`
+      : 'No maps chosen yet';
+  };
+  $('designpick').onchange = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    const bad = [], twice = [];
+    for (const f of files) {
+      try {
+        const text = await f.text();
+        const parsed = parseMap(text);
+        // The guid is the file's identity on a headset: the same map twice
+        // would write two files that overwrite each other.
+        if (maps.some((m) => m.map.guid === parsed.guid)) { twice.push(f.name); continue; }
+        maps.push({ file: f.name, map: parsed, text });
+      } catch (err) {
+        bad.push(`${f.name} (${err.message})`);
+      }
+    }
+    mapStatus.textContent = [
+      bad.length ? `Not a map file, so left out: ${bad.join(', ')}.` : '',
+      twice.length ? `Already in the list: ${twice.join(', ')}.` : '',
+    ].filter(Boolean).join(' ');
+    renderMaps();
+  };
+  renderMaps();
+
+  openDialog({
+    title: 'Open a venue and its maps',
+    body,
+    wide: true,
+    actions: [
+      { label: 'Cancel', ghost: true, run: () => {} },
+      {
+        label: 'Import',
+        keepOpen: true,
+        run: async (_v, ui) => {
+          const halls = picker.names();
+          if (!halls.length) return ui.status('Choose the venue first — the template exported in the hall.', true);
+          if (!maps.length) return ui.status('Choose the maps to be played in it.', true);
+          if (halls.some((n) => !n)) return ui.status('Every venue needs a name.', true);
+          const sameHall = duplicateName(halls);
+          if (sameHall) return ui.status(`Two venues are both called "${sameHall}".`, true);
+          const sameMap = duplicateName(maps.map((m) => m.map.name));
+          if (sameMap) {
+            return ui.status(`Two maps are both called "${sameMap}". The name is the only thing that `
+              + 'tells one from another in the game\u2019s map list.', true);
+          }
+
+          ui.close();
+          confirmDroppingVenues(async () => {
+            const [first, ...rest] = maps;
+            try {
+              await loadMapText(first.text, first.file);
+            } catch (err) {
+              console.error(err);
+              return void toast(`Could not read ${first.file}: ${err.message}`, true);
+            }
+            picker.templates.forEach((t, i) => {
+              project.layers.push(newLayer({
+                name: venueMapName(map.name, halls[i]), guid: newGuid(), template: t.map,
+              }));
+            });
+            addDesigns(project, rest.map((m) => ({ map: m.map, mapText: m.text })));
+            refreshAll();
+            const v = halls.length;
+            toast(`${maps.length} map${maps.length === 1 ? '' : 's'} in ${v} venue${v === 1 ? '' : 's'}, none `
+              + `lined up yet. Pick a venue from the list and drag the map onto its walls; the same `
+              + `list switches maps. An export writes ${exportFileCount(project)} files.`);
+          });
+        },
+      },
+    ],
+  });
+}
+
+/** The toolbar's `+`: more venues, or more maps for the same venues. */
+function openProjectAdd() {
+  const maps = designCount(project);
+  openDialog({
+    title: 'Add to this project',
+    body: 'More venues are more halls'
+      + (maps > 1 ? `, and each is added to all ${maps} maps` : ' for this map')
+      + '. More maps are more designs, each placed in the same venues as this one, with its own '
+      + 'alignment and its own files.',
+    actions: [
+      { label: 'Cancel', ghost: true, run: () => {} },
+      { label: 'Maps', ghost: true, run: () => openDesignAdd() },
+      { label: 'Venues', run: () => openVenueAdd() },
+    ],
+  });
+}
+
+/**
+ * Add maps to the project, each placed in every venue the map on screen is in.
+ *
+ * Straight to the file picker: a map is named already and its venues are the
+ * project's, so there is nothing to ask. Each comes in unaligned in every hall,
+ * and is opened from the list beside the venues.
+ */
+function openDesignAdd() {
+  $('designpick').onchange = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!files.length) return;
+    // What is on screen for the venue being looked at belongs to it before the
+    // project grows.
+    readLayerFromScene(currentLayer());
+    const guids = new Set(projectDesigns(project).map((d) => d.guid));
+    const names = new Set(projectDesigns(project).map((d) => d.name));
+    const adding = [], bad = [], twice = [];
+    for (const f of files) {
+      try {
+        const text = await f.text();
+        const parsed = parseMap(text);
+        if (guids.has(parsed.guid) || names.has(parsed.name)) { twice.push(parsed.name); continue; }
+        guids.add(parsed.guid);
+        names.add(parsed.name);
+        adding.push({ map: parsed, mapText: text });
+      } catch (err) {
+        bad.push(`${f.name} (${err.message})`);
+      }
+    }
+    if (adding.length) addDesigns(project, adding);
+    refreshAll();
+    const v = project.layers.length;
+    const parts = [];
+    if (adding.length) {
+      parts.push(`${adding.length} map${adding.length === 1 ? '' : 's'} added`
+        + (v ? `, each in ${v === 1 ? 'the venue' : `all ${v} venues`}, unaligned` : '')
+        + ` — ${designCount(project)} in all. Pick one from the list to work on it.`);
+    }
+    if (twice.length) parts.push(`Already in this project (same map or same name): ${twice.join(', ')}.`);
+    if (bad.length) parts.push(`Not a map file: ${bad.join(', ')}.`);
+    toast(parts.join(' '), !adding.length);
+  };
+  $('designpick').click();
+}
+
+/**
+ * Put the map on screen away and bring out another of the project's maps.
+ *
+ * The map going away is parked exactly as a project file keeps it -- its
+ * bytes, its ids, its grouping and locks, its venue placements -- and the one
+ * coming out goes through the same ingest every map does, then has all of
+ * that put back. Undo does not reach across, for the same reason it does not
+ * reach across a venue switch: its states are of a scene no longer on screen.
+ */
+async function showDesign(index) {
+  const maps = project?.maps;
+  if (!maps?.length || index === project.current || !maps[index]) return;
+  bankLayer();
+  resetLayerView();
+  const next = maps[index];
+  const shell = { maps, current: index, ownFiles: project.ownFiles, templateWalls: project.templateWalls };
+  const parked = parkDesign({ map, mapText: currentMapText(), editor: editorState(), layers: project.layers });
+  parked.shown = true;
+  maps[project.current] = parked;
+  maps[index] = null;
+  try {
+    await loadMapText(next.mapText, next.name, { quiet: true, repairs: !next.shown });
+  } catch (err) {
+    console.error(err);
+    toast(`Could not open ${next.name}: ${err.message}`, true);
+  }
+  if (next.name && next.name !== map.name) { map.name = next.name; refreshMeta(); }
+  applyProjectIds(next.ids);
+  applyEditorState(next.editor);
+  project.layers = next.layers;
+  Object.assign(project, shell);
+  undoStack = []; redoStack = []; current = snapshot();
+  refreshAll();
+  const v = project.layers.length;
+  const unplaced = project.layers.filter((l) => !l.placed).length;
+  toast(`${map.name} — ${vp.objects.length} objects, map ${index + 1} of ${maps.length}`
+    + (v ? `, in ${v} venue${v === 1 ? '' : 's'}${unplaced ? `, ${unplaced} not lined up yet` : ''}` : '')
+    + '. Pick a venue from the list to line it up there.');
+}
+
 // ---------------------------------------------------------------------------
 // Adding and removing what a project holds
 // ---------------------------------------------------------------------------
@@ -5011,12 +5308,17 @@ function openVenueImport() {
 function openVenueAdd() {
   const body = document.createElement('div');
 
+  const others = projectDesigns(project).filter((d) => !d.active);
   const intro = document.createElement('p');
   intro.textContent = 'A venue template is a hall, exported from a headset standing in it: its '
     + 'boundary walls and its spatial data travel into that venue’s file, and everything else '
     + 'in it stays here to align against. Each one added here is another playable file the '
     + 'export writes, and it starts unaligned — pick it from the list afterwards and drag the '
-    + 'map onto its walls.';
+    + 'map onto its walls.'
+    + (others.length
+      ? ` It is added to all ${others.length + 1} maps in this project; the names below are this `
+        + 'map\u2019s, and the others are named the same way for themselves.'
+      : '');
   body.appendChild(intro);
 
   const picker = templatePicker({ nameFor: (t) => venueMapName(map.name, t.map.name) });
@@ -5044,7 +5346,13 @@ function openVenueAdd() {
           // other. A hall added today can collide with one added a fortnight
           // ago just as easily, and on a headset the name is the only thing
           // that tells the two files apart.
-          const twice = duplicateName([map.name, ...project.layers.map((l) => l.name), ...named]);
+          // The other maps' files for these halls, named for each map.
+          const theirs = others.map((d) => named.map((n, i) => venueMapName(
+            d.name, hallName({ name: n, template: picker.templates[i].map }, map.name))));
+          const twice = duplicateName([
+            ...projectDesigns(project).flatMap((d) => [d.name, ...d.layers.map((l) => l.name)]),
+            ...named, ...theirs.flat(),
+          ]);
           if (twice) {
             return ui.status(`Two of these are both called "${twice}". The name is the only `
               + 'thing that tells one from another in the game’s map list.', true);
@@ -5062,10 +5370,16 @@ function openVenueAdd() {
               name: named[i], guid: newGuid(), template: picker.templates[i].map,
             }));
           }
+          others.forEach((d, k) => {
+            for (let i = 0; i < picker.templates.length; i++) {
+              d.parked.layers.push(newLayer({ name: theirs[k][i], guid: newGuid(), template: picker.templates[i].map }));
+            }
+          });
           refreshAll();
           const n = named.length;
-          toast(`${n} venue${n === 1 ? '' : 's'} added — ${project.layers.length} in all, and an `
-            + `export now writes ${project.layers.length + 1} files. `
+          toast(`${n} venue${n === 1 ? '' : 's'} added`
+            + (others.length ? ` to all ${others.length + 1} maps` : ` — ${project.layers.length} in all`)
+            + `, and an export now writes ${exportFileCount(project)} files. `
             + `${n === 1 ? 'It is' : 'They are'} unaligned: pick `
             + `${n === 1 ? 'it' : 'each'} from the list and drag the map onto the walls.`);
         },
@@ -5101,8 +5415,8 @@ async function removeLayerAt(index) {
   refreshAll();
   const n = project.layers.length;
   const left = n
-    ? `${n} venue${n === 1 ? '' : 's'} left, and an export writes ${n + 1} files.`
-    : 'No venues left — an export writes the map alone.';
+    ? `${n} venue${n === 1 ? '' : 's'} left for this map, and an export writes ${exportFileCount(project)} files.`
+    : `No venues left for this map — an export writes ${exportFileCount(project)} file${exportFileCount(project) === 1 ? '' : 's'}.`;
   toast(`${layer.name} removed. ${left}`);
 }
 
@@ -5134,11 +5448,36 @@ function confirmRemoveLayer(index) {
       + 'venue. This cannot be undone.';
   body.appendChild(rest);
 
-  confirmDialog({
+  // The same hall in the project's other maps: the same template stands
+  // behind each of them.
+  const alsoIn = projectDesigns(project).filter((d) => !d.active && d.layers.some((l) => l.template === layer.template));
+  if (!alsoIn.length) {
+    return void confirmDialog({
+      title: 'Remove this venue?',
+      body,
+      confirmLabel: 'Remove venue',
+      run: () => removeLayerAt(index),
+    });
+  }
+  const more = document.createElement('p');
+  more.textContent = `${alsoIn.length} other map${alsoIn.length === 1 ? ' is' : 's are'} placed in `
+    + `${layer.template.name} too. Take the venue out of this map only, or out of every map.`;
+  body.appendChild(more);
+  openDialog({
     title: 'Remove this venue?',
     body,
-    confirmLabel: 'Remove venue',
-    run: () => removeLayerAt(index),
+    actions: [
+      { label: 'Cancel', ghost: true, run: () => {} },
+      {
+        label: 'From every map',
+        ghost: true,
+        run: async () => {
+          for (const d of alsoIn) d.parked.layers = d.parked.layers.filter((l) => l.template !== layer.template);
+          await removeLayerAt(index);
+        },
+      },
+      { label: 'From this map only', run: () => removeLayerAt(index) },
+    ],
   });
 }
 
@@ -5243,8 +5582,13 @@ async function replacePrimary(text, sourceName) {
     // The same ingest a plain open uses, so a replacement cannot load a map
     // differently from any other path. It resets `project`, which is why the
     // layers are put back afterwards — exactly as a project open does.
+    const shell = {
+      maps: project?.maps, current: project?.current,
+      ownFiles: project?.ownFiles, templateWalls: project?.templateWalls,
+    };
     await loadMapText(text, sourceName);
     project.layers = rebaseLayers(layers, was, map.name);
+    Object.assign(project, shell);
     undoStack = []; redoStack = []; current = snapshot();
     refreshAll();
 
@@ -5305,8 +5649,63 @@ function confirmRemovePrimary() {
  */
 function removeShownFromProject() {
   if (!project) return;
-  if (activeLayer === null) confirmRemovePrimary();
-  else confirmRemoveLayer(activeLayer);
+  if (activeLayer !== null) return void confirmRemoveLayer(activeLayer);
+  if (designCount(project) > 1) return void confirmRemoveDesign();
+  confirmRemovePrimary();
+}
+
+/**
+ * With other maps in the project, the one on screen can simply leave it: its
+ * venue files go with it, and the next map in the list comes out. Replacing it
+ * with another map is still offered, for keeping its venue identities.
+ */
+function confirmRemoveDesign() {
+  const v = project.layers.length;
+  const body = document.createElement('p');
+  body.textContent = `${map.name} leaves this project`
+    + (v ? `, and with it its placement in ${v === 1 ? 'the venue' : `all ${v} venues`} and the identities those files have on the headsets` : '')
+    + '. The other maps and their venues are not touched. This cannot be undone; Export project first to keep a copy.';
+  openDialog({
+    title: 'Remove this map?',
+    body,
+    actions: [
+      { label: 'Cancel', ghost: true, run: () => {} },
+      { label: 'Replace it with another map…', ghost: true, run: () => openPrimaryReplace() },
+      { label: 'Remove this map', run: () => removeDesign() },
+    ],
+  });
+}
+
+async function removeDesign() {
+  const maps = project?.maps;
+  if (!maps?.length || maps.length < 2) return;
+  const gone = map.name;
+  const at = project.current;
+  const nextIndex = at + 1 < maps.length ? at + 1 : at - 1;
+  const next = maps[nextIndex];
+  bankLayer();
+  resetLayerView();
+  const shell = { ownFiles: project.ownFiles, templateWalls: project.templateWalls };
+  maps.splice(at, 1);
+  const nowAt = maps.indexOf(next);
+  maps[nowAt] = null;
+  try {
+    await loadMapText(next.mapText, next.name, { quiet: true, repairs: !next.shown });
+  } catch (err) {
+    console.error(err);
+    toast(`Could not open ${next.name}: ${err.message}`, true);
+  }
+  if (next.name && next.name !== map.name) { map.name = next.name; refreshMeta(); }
+  applyProjectIds(next.ids);
+  applyEditorState(next.editor);
+  project.layers = next.layers;
+  Object.assign(project, shell);
+  if (maps.length > 1) { project.maps = maps; project.current = nowAt; }
+  undoStack = []; redoStack = []; current = snapshot();
+  refreshAll();
+  toast(`${gone} removed. ${map.name} is on screen`
+    + (maps.length > 1 ? `, ${maps.length} maps left.` : ', the only map left.')
+    + ` An export writes ${exportFileCount(project)} files.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -5733,7 +6132,7 @@ function describeStraightening(xf, count, alignedVenues) {
  * this would be a checkpoint that restored subtly differently from the file it
  * was a copy of.
  */
-async function loadMapText(text, sourceName) {
+async function loadMapText(text, sourceName, { quiet = false, repairs = !quiet } = {}) {
   const parsed = parseMap(text);
   map = parsed;
   resetLayerView();
@@ -5786,9 +6185,12 @@ async function loadMapText(text, sourceName) {
     msg += ` ${ovals} cylinder${ovals === 1 ? ' is' : 's are'} stretched oval, which the game draws `
       + 'round — select one to make it round.';
   }
-  toast(msg, unknown.size > 0);
+  // Quiet when the project is only switching to another of its maps, which
+  // says its own piece; the rule repairs are offered the first time a map is
+  // on screen, and not again every time it comes back.
+  if (!quiet) toast(msg, unknown.size > 0);
   $('st-file').textContent = sourceName;
-  offerRuleRepairs();
+  if (repairs) offerRuleRepairs();
 }
 
 /**
@@ -5989,65 +6391,65 @@ async function openVenueExport() {
   //
   // Measured over the variants themselves -- the very maps the export is about
   // to write -- rather than over a second calculation that would have to be
-  // trusted to agree with them. Primary first, then one per layer, which is
-  // the order the rows below are built in.
-  // Walls the design carries, which a venue supplies for itself and therefore
-  // leaves behind. Not expected to be any, and worth saying out loud when there
-  // are: an object in the map that is not in any venue's file is exactly the
-  // kind of thing somebody goes looking for later.
-  const strays = (map.mapObjects || []).filter(isBoundaryObject).length;
-
+  // trusted to agree with them. Every map's files, in the order the list
+  // shows the maps: each map as itself, then each of its venues. A hall's
+  // play space is decoded once however many maps stand in it.
+  const files = projectFiles(project);
+  const several = designCount(project) > 1;
+  const masks = new Map();
   const spaces = [];
-  for (const variant of projectVariants(project)) {
+  for (const f of files) {
+    const code = f.map.navCloud?.encodedPoints || '';
     try {
-      const mask = await decodeNavCloud(variant.navCloud?.encodedPoints || '');
-      spaces.push({
-        painted: paintedCells(mask),
-        outside: objectsOutsidePlaySpace(variant, mask).length,
-      });
+      if (!masks.has(code)) masks.set(code, await decodeNavCloud(code));
+      const mask = masks.get(code);
+      spaces.push({ painted: paintedCells(mask), outside: objectsOutsidePlaySpace(f.map, mask).length });
     } catch {
       // A play space that will not decode is one this cannot speak about.
       spaces.push({ painted: 0, outside: 0 });
     }
   }
+  // Walls each design carries, which a venue supplies for itself and therefore
+  // leaves behind. Not expected to be any, and worth saying out loud when there
+  // are: an object in the map that is not in any venue's file is exactly the
+  // kind of thing somebody goes looking for later.
+  const strays = new Map(files.filter((f) => f.own).map((f) => [
+    f.design.index, (f.map.mapObjects || []).filter(isBoundaryObject).length,
+  ]));
 
-  const rows = [
-    {
-      label: 'The map itself',
-      name: map.name,
-      guid: map.guid,
-      anchors: (map.anchors || []).length,
-      placed: true,
-      venue: false,
-      space: spaces[0] || {},
-      apply: (n) => { map.name = n; },
-    },
-    ...project.layers.map((l, i) => ({
-      label: `From ${l.template.name}`,
-      name: l.name,
-      guid: l.guid,
-      anchors: (l.template.anchors || []).length,
-      placed: l.placed,
-      venue: true,
-      layer: l,
-      space: spaces[i + 1] || {},
-      apply: (n) => { l.name = n; },
-    })),
-  ];
+  const rows = files.map((f, i) => ({
+    label: f.own ? 'The map itself' : `From ${f.layer.template.name}`,
+    file: f,
+    name: f.map.name,
+    guid: f.map.guid,
+    anchors: ((f.own ? f.map.anchors : f.layer.template.anchors) || []).length,
+    placed: f.own ? true : f.layer.placed,
+    venue: !f.own,
+    layer: f.layer,
+    strays: f.own ? 0 : strays.get(f.design.index) || 0,
+    space: spaces[i] || {},
+    apply: f.own
+      ? (f.design.active ? (n) => { map.name = n; } : (n) => { f.design.parked.name = n; })
+      : (n) => { f.layer.name = n; },
+  }));
 
   const body = document.createElement('div');
   const intro = document.createElement('p');
-  intro.textContent = rows.length === 1
-    ? 'One map, in a zip. No venues have been added yet — Open, from this computer, map and '
-      + 'venues is where the halls come in.'
-    : `${rows.length} files, in one zip. Unpack it and copy the lot into the game’s maps `
-      + 'folder — each one is a whole playable map, carrying the objects from here and the '
-      + 'spatial data of the venue it is for.';
+  const sayIntro = () => {
+    const n = exportFileCount(project);
+    intro.textContent = rows.length === 1
+      ? 'One map, in a zip. No venues have been added yet — Open, from this computer, map and '
+        + 'venues is where the halls come in.'
+      : `${n} file${n === 1 ? '' : 's'}${several ? ` from ${designCount(project)} maps` : ''}, in one zip. `
+        + 'Unpack it and copy the lot into the game’s maps folder — each one is a whole playable '
+        + 'map, carrying the objects from here and the spatial data of the venue it is for.';
+  };
+  sayIntro();
   body.appendChild(intro);
 
   // The template's walls: needed to align a venue, not always wanted in what it
   // plays. Behind the design's own barriers they show as see-through patches.
-  const wallTotal = project.layers.reduce(
+  const wallTotal = allLayers(project).reduce(
     (n, l) => n + (l.template?.mapObjects || []).filter(isBoundaryObject).length, 0);
   const notes = [];
   if (wallTotal) {
@@ -6062,9 +6464,32 @@ async function openVenueExport() {
     tick.checked = project.templateWalls !== false;
     tick.onchange = () => {
       project.templateWalls = tick.checked;
-      for (const f of notes) f();
+      for (const fn of notes) fn();
     };
     sw.append(tick, document.createTextNode('Keep the venue templates\' boundary walls in the exported maps'));
+    body.appendChild(sw);
+  }
+  // Each map as itself, beside its venue files. Wanted when the map is played
+  // anywhere else too; not when the job is only this venue's files. A map in no
+  // venue is always written, since it has nothing else to be.
+  const rowEls = [];
+  if (allLayers(project).length) {
+    const sw = document.createElement('label');
+    sw.className = 'flagopt';
+    sw.style.margin = '2px 0';
+    sw.title = 'Each map\'s own file, not placed in any venue: the same file a plain export writes. '
+      + 'Untick to write only the venue files.';
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.checked = project.ownFiles !== false;
+    tick.onchange = () => {
+      project.ownFiles = tick.checked;
+      for (const fn of notes) fn();
+      sayIntro();
+    };
+    sw.append(tick, document.createTextNode(several
+      ? 'Also write each map on its own, outside any venue'
+      : 'Also write the map on its own, outside any venue'));
     body.appendChild(sw);
   }
 
@@ -6074,8 +6499,19 @@ async function openVenueExport() {
   body.appendChild(list);
 
   for (const row of rows) {
+    if (several && row.file.own) {
+      const head = document.createElement('p');
+      head.className = 'vhead';
+      const v = row.file.design.layers.length;
+      head.textContent = row.file.design.name;
+      const sub = document.createElement('span');
+      sub.textContent = ` · ${v ? `${v} venue${v === 1 ? '' : 's'}` : 'in no venue'}${row.file.design.active ? ' · on screen' : ''}`;
+      head.appendChild(sub);
+      list.appendChild(head);
+    }
     const el = document.createElement('div');
     el.className = 'vrow';
+    rowEls.push(el);
 
     const label = document.createElement('div');
     label.className = 'vfile';
@@ -6091,10 +6527,14 @@ async function openVenueExport() {
     out.className = 'vout';
     const redraw = () => {
       row.name = name.value;
-      out.textContent = mapFileName(name.value.trim() || 'Map', row.guid);
+      out.textContent = writesFile(project, row.file)
+        ? mapFileName(name.value.trim() || 'Map', row.guid)
+        : 'Not written: only the venue files are';
+      el.classList.toggle('off', !writesFile(project, row.file));
     };
     name.oninput = redraw;
     redraw();
+    notes.push(redraw);
 
     el.append(label, document.createElement('span'), name, out);
 
@@ -6124,7 +6564,8 @@ async function openVenueExport() {
       notes.push(redrawWalls);
       el.appendChild(note);
     }
-    if (row.venue && strays) {
+    if (row.venue && row.strays) {
+      const strays = row.strays;
       const note = document.createElement('p');
       note.className = 'vnote';
       note.textContent = `${strays} boundary object${strays === 1 ? '' : 's'} in the map `
@@ -6176,7 +6617,7 @@ async function openVenueExport() {
   };
 
   openDialog({
-    title: rows.length === 1 ? 'Export' : 'Export every venue',
+    title: rows.length === 1 ? 'Export' : several ? 'Export every map and venue' : 'Export every venue',
     body,
     wide: true,
     actions: [
@@ -6186,7 +6627,7 @@ async function openVenueExport() {
         // file, for the venue being looked at. Re-exporting a single hall
         // after a change meant for that hall alone is a normal thing to want,
         // and unpacking a zip of twenty to find one of them is not.
-        label: activeLayer === null ? 'Export the map only' : 'Export this venue only',
+        label: activeLayer !== null ? 'Export this venue only' : several ? 'Export this map only' : 'Export the map only',
         ghost: true,
         keepOpen: true,
         run: (_v, ui) => { if (settleNames(ui)) { ui.close(); writeCurrentVariant(); } },
@@ -6248,7 +6689,7 @@ async function writeVenueZip() {
     // bytes a plain export of it would write.
     currentMapText();
 
-    const files = projectVariants(project).map((m) => ({
+    const files = exportedFiles(project).map((m) => ({
       name: mapFileName(m.name, m.guid),
       data: serializeMap(m),
     }));
@@ -7532,7 +7973,7 @@ function wireAutosave() {
   $('lbe').onchange = () => {
     try { localStorage.setItem(LBE_KEY, lbeOn() ? '1' : '0'); } catch { /* fine */ }
     if (!lbeOn() && activeLayer !== null) showLayer(null);
-    const held = project?.layers.length || 0;
+    const held = heldWords();
     toast(lbeOn()
       ? 'LBE mode on. Open takes a map and a set of venue templates, and an export writes a '
         + 'file per venue.'
@@ -7540,7 +7981,7 @@ function wireAutosave() {
       // switch is a switch, and losing twenty alignments to one is not a thing
       // a switch should be able to do.
       : held
-        ? `LBE mode off. The ${held} venue layers are kept, and not exported, until it is back on.`
+        ? `LBE mode off. ${held} are kept, and not exported, until it is back on.`
         : 'LBE mode off. The editor works on one map at a time.');
     refreshVenues();
     // The toolbar's list and its two buttons appear and disappear with the
@@ -7683,14 +8124,14 @@ const PROJECT_AUTOSAVE_KEY = 'spatialops.project.autosave';
 async function saveProjectAutosave() {
   if (!checkpointsAvailable()) return;
   try {
-    if (!project?.layers.length) return void localStorage.removeItem(PROJECT_AUTOSAVE_KEY);
+    if (!allLayers(project).length && designCount(project) < 2) return void localStorage.removeItem(PROJECT_AUTOSAVE_KEY);
     const bytes = new Uint8Array(
       await (await writeProjectArchive(project, { editor: editorState(), scenarios: scenarioWs?.projectScenarios() || [] })).arrayBuffer()
     );
     let binary = '';
     for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
     localStorage.setItem(PROJECT_AUTOSAVE_KEY, JSON.stringify({
-      at: Date.now(), name: map.name, venues: project.layers.length, data: btoa(binary),
+      at: Date.now(), name: map.name, venues: project.layers.length, maps: designCount(project), data: btoa(binary),
     }));
   } catch {
     // No storage, or no room in it. Export project is still the thing that
@@ -7718,7 +8159,7 @@ function offerProjectAutosave() {
   if (!rec?.data) return;
   confirmDialog({
     title: 'Pick up where you left off?',
-    body: `"${rec.name}" and ${rec.venues} venue${rec.venues === 1 ? '' : 's'}, from `
+    body: `"${rec.name}"${rec.maps > 1 ? `, ${rec.maps - 1} more map${rec.maps === 2 ? '' : 's'}` : ''} and ${rec.venues} venue${rec.venues === 1 ? '' : 's'}, from `
       + `${timeAgo(rec.at)}. This browser kept a copy when the last session ended. Opening it `
       + 'replaces what is on screen, which is a new map.',
     confirmLabel: 'Open it',
@@ -7844,8 +8285,8 @@ function restoreCheckpoint(entry) {
     body: `"${entry.name}" from ${timeAgo(entry.at)}, ${entry.objects} objects. What is on screen `
       + 'now will be replaced, and undo does not reach back past it. A checkpoint of where you are '
       + 'is taken first.'
-      + (project?.layers.length
-        ? ` The ${project.layers.length} venue layers go too: a checkpoint is one map, never a set `
+      + (heldWords()
+        ? ` ${heldWords()} go too: a checkpoint is one map, never a set `
           + 'of them. Export project first if you want them kept.'
         : ''),
     confirmLabel: 'Restore',
@@ -7923,8 +8364,11 @@ function refreshVenues() {
     row.appendChild(meta);
     host.appendChild(row);
   }
-  $('venue-note').textContent = `An export writes ${layers.length + 1} files: the map itself, `
-    + 'and one per venue.';
+  const maps = designCount(project);
+  $('venue-note').textContent = maps > 1
+    ? `These are ${map.name}'s. The project holds ${maps} maps, and an export writes `
+      + `${exportFileCount(project)} files${project.ownFiles === false ? ': one per map per venue' : ': each map itself, and one per map per venue'}.`
+    : `An export writes ${exportFileCount(project)} files${project.ownFiles === false ? ': one per venue.' : ': the map itself, and one per venue.'}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -8102,20 +8546,30 @@ function refreshLayerPicker() {
   grp.hidden = !lbeOn();
   if (grp.hidden) return;
 
+  // With several maps, one list of everything, each map's venues under it:
+  // choosing a row of another map brings that map out first. Values name the
+  // map on screen plainly ('map', '<venue>') and the others by their place in
+  // the list ('d<map>:map', 'd<map>:<venue>').
   const sel = $('layer-pick');
-  const key = [map.name, ...layers.map((l) => l.name)].join('\u0000');
+  const designs = projectDesigns(project);
+  const key = designs.map((d) => [d.name, ...d.layers.map((l) => l.name)].join('\u0001')).join('\u0000');
   if (sel.dataset.built !== key) {
     sel.innerHTML = '';
-    const own = document.createElement('option');
-    own.value = 'map';
-    own.textContent = `${map.name} — the map`;
-    sel.appendChild(own);
-    layers.forEach((l, i) => {
-      const o = document.createElement('option');
-      o.value = String(i);
-      o.textContent = l.name;
-      sel.appendChild(o);
-    });
+    for (const d of designs) {
+      const host = designs.length > 1 ? document.createElement('optgroup') : sel;
+      if (host !== sel) { host.label = d.name; sel.appendChild(host); }
+      const pre = d.active ? '' : `d${d.index}:`;
+      const own = document.createElement('option');
+      own.value = `${pre}map`;
+      own.textContent = `${d.name} — the map`;
+      host.appendChild(own);
+      d.layers.forEach((l, i) => {
+        const o = document.createElement('option');
+        o.value = `${pre}${i}`;
+        o.textContent = l.name;
+        host.appendChild(o);
+      });
+    }
     sel.dataset.built = key;
   }
   sel.value = activeLayer === null ? 'map' : String(activeLayer);
@@ -8123,23 +8577,31 @@ function refreshLayerPicker() {
   // The list is one long row with no venues in it, which is a list of one and
   // reads as broken. It still has to be there for `+` to sit beside, so it says
   // what it is instead.
-  sel.disabled = !layers.length;
+  sel.disabled = !layers.length && designs.length < 2;
   const del = $('b-layer-del');
   const shown = activeLayer === null ? null : layers[activeLayer];
   if (del) {
     del.title = shown
       ? `Remove ${shown.name} from this project. Asks first.`
-      : `Remove ${map.name} from this project and choose another map to take its place. `
-        + 'Asks first.';
+      : designCount(project) > 1
+          ? `Remove ${map.name} from this project, or replace it with another map. Asks first.`
+          : `Remove ${map.name} from this project and choose another map to take its place. `
+            + 'Asks first.';
   }
 }
 
 function wireLayerPicker() {
-  $('layer-pick').onchange = (e) => {
-    const v = e.target.value;
-    showLayer(v === 'map' ? null : Number(v));
+  $('layer-pick').onchange = async (e) => {
+    let v = e.target.value;
+    const other = /^d(\d+):(.*)$/.exec(v);
+    if (other) {
+      await showDesign(Number(other[1]));
+      v = other[2];
+    }
+    if (v === 'map') { if (activeLayer !== null) await showLayer(null); return; }
+    await showLayer(Number(v));
   };
-  $('b-layer-add').onclick = () => openVenueAdd();
+  $('b-layer-add').onclick = () => openProjectAdd();
   $('b-layer-del').onclick = () => removeShownFromProject();
 }
 

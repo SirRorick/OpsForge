@@ -403,7 +403,10 @@ a map, so they have a tab of their own.
   **New** starts from a blank file or a template: rounds on the clock, rounds
   that end on a wipe-out, first to three, a starting loadout, a medic on each
   team, growing Survival waves, bots around a labelled object. **Open file** and
-  **From mod.io** open one you already have, or anybody's published one.
+  **From mod.io** open one you already have, or anybody's published one. A
+  scenario file also opens from the top bar's **Open → A scenario**, or by
+  dropping it on the page: it lands in the studio on **Review**, ready to read
+  and to change step by step or in the file itself.
 - **Edit in the studio** opens the scenario in the **Studio** (below), one
   step at a time in plain words, built from the Manager's scenario authoring
   guide, with the raw JSON as the last step. The steps and the JSON are the
@@ -647,6 +650,30 @@ and change rule sets, and save prefabs. It is held to the editor's rules:
 **Prefabs** it makes are downloaded as `.opsprefab` files — bring them in with
 **Import** under Prefab, like any other.
 
+**Scenarios and themes.** The assistant can also write and change the scenario
+open in the studio, and the effects themes in it. It is given the whole of what
+the editor knows about the format, generated from the same tables the studio's
+forms are built from: every rule and where it applies, the spellings the game
+expects, scopes and weapon values, waves, scoring, rounds, every event,
+condition and action, every effect and every layer setting with its range, what
+makes a setting do nothing, and the ready-made scenarios and themes as worked
+examples. Before it hands anything over it runs the same check the studio runs
+— the Manager's import checks, in the Manager's order — and fixes what that
+finds; the check also says whether the map on screen can run the scenario. What
+it changes appears in the studio straight away and is checked there like
+anything typed, and it never publishes or saves a file: that is yours.
+
+- `get_scenario_guide` / `get_theme_guide` — the format, a topic at a time
+- `check_scenario` / `check_theme` — the check, with each error's place in the file
+- `get_scenario`, `set_scenario`, `edit_scenario` — read the studio's
+  scenario, replace it, or change single values by their path
+  (`modes.TeamDeathMatch.rules.GameDuration`); a set of changes either all applies or
+  none does
+- `set_theme` — add or replace one theme in the scenario
+
+The guides are also the resources `opsforge://scenario-guide` and
+`opsforge://theme-guide`, and they work before the editor is linked.
+
 ### From Claude Desktop, Claude Code and other MCP clients
 
 The same actions are available to desktop AI apps over the
@@ -673,8 +700,9 @@ command.
 The server hands the client the whole editor guide — the catalog, the rules and
 every rule setting — as its instructions when it connects, and as the
 `opsforge://guide` resource. It adds `open_map`, `new_map`, `save_map` and
-`list_map_files` to the actions above; every path stays inside the `--root`
-folder. Saved maps are byte-faithful exactly as exports from the editor are.
+`list_map_files` to the actions above, and `open_scenario` and
+`save_scenario` beside the scenario and theme tools, for a scenario `.json`
+in the same folder; every path stays inside the `--root` folder. Saved maps are byte-faithful exactly as exports from the editor are.
 Add `--allow-over-budget` to the arguments to let the model take a map past
 700 objects; without it, it is refused there, as it is in the editor.
 
@@ -741,6 +769,34 @@ and a placement per venue, and generate the files.
 
 Everything else about the map is edited once. Add a crate and it turns up in
 every venue, because a venue holds a placement rather than a copy.
+
+### One venue, many maps
+
+The other way round: one hall, and a shelf of maps to play in it.
+**Open → From this computer → Venue and maps** takes the venue template (or
+several) and any number of maps. Each map is placed in every venue, and each
+placement is its own file with its own identity, lined up on that hall's walls
+by itself — ten arenas in one room are ten alignments, because each map stands
+somewhere different.
+
+The toolbar's venue list then holds every map, each with its venues under it.
+Choosing a row of another map puts the one on screen away — its objects, its
+grouping and locks, its alignments — and brings that one out. Undo does not
+reach back across the switch.
+
+- Each venue file is named `<map>_[<hall>]`, the hall being the name given to
+  the venue when it came in.
+- **+** offers **Venues** or **Maps**. A venue added is added to every map; a
+  map added is placed in every venue, unaligned. The same map twice is refused.
+- **−** on a venue asks whether to take it out of this map only or out of every
+  map. On a map itself it takes the map out of the project (its venue files go
+  with it) or replaces it with another, as above.
+- **Export** lists every map's files under its name. **Also write each map on
+  its own, outside any venue** is ticked to begin with, as a one-map export has
+  always written the map itself; untick it to write only the venue files. A map
+  in no venue is always written. The choice is kept in the project.
+- **Export project** keeps every map with its venues in one `.opsproject`, the
+  hall's template written into it once however many maps stand in it.
 
 ### Adding and removing what a project holds
 

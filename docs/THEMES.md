@@ -56,6 +56,13 @@ theme, then the player's own slot or tag, then their team, then the
 scenario's theme. A name can also point at a theme in another scenario the
 Manager holds; OpsForge cannot see it and says so.
 
+**With an AI model**, `get_theme_guide` (or `opsforge://theme-guide`) gives
+every effect, its variants and budget, every layer setting with its range and
+default, what makes a setting do nothing, the templates, shapes and surfaces,
+and the starters as examples; `check_theme` runs the check below and reports
+each effect's budget use; `set_theme` puts one theme into the scenario in the
+studio. See [SCENARIOS.md](SCENARIOS.md).
+
 **The check** runs on every edit and finds what the Manager would refuse: a
 key, value or name it does not know, a limit passed, a colour or shape that is
 not defined. What the game would quietly change is a warning: an effect over

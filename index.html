@@ -575,6 +575,10 @@ html.previewing #toast{bottom:64px}
 .vrow .kill{background:none;border:0;padding:0 2px;cursor:pointer;color:var(--faint);
   font-size:14px;line-height:1}
 .vrow .kill:hover{color:var(--danger)}
+.vrow.off .vname,.vrow.off .vout{opacity:.45}
+.vhead{margin:12px 0 2px;font-weight:600;font-size:12px}
+.vhead:first-child{margin-top:2px}
+.vhead span{font-weight:400;color:var(--faint)}
 
 /* ---------- dialog ---------- */
 #veil{position:fixed;inset:0;z-index:200;display:none;place-items:center;
@@ -1191,9 +1195,9 @@ html.mobile #app{display:none}
       title="Stand in the map at a player's height and walk about, with the editor's panels out of the way. Arrow keys move, the mouse looks, C crouches, F flies a free camera, P saves a picture, H hides the hint, Esc comes back">Preview</button>
 
     <div class="grp" id="layer-grp" hidden>
-      <select id="layer-pick" title="Which of the venues you are looking at. The map itself, or one of its halls — picking a hall stands the map in it, to be lined up against its walls."></select>
+      <select id="layer-pick" title="Which of the venues you are looking at. The map itself, or one of its halls — picking a hall stands the map in it, to be lined up against its walls. With several maps in the project, each map's venues are listed under it."></select>
       <button class="btn ghost sq" id="b-layer-add"
-        title="Add venue templates to this project. Each one is a hall exported from a headset standing in it, and each becomes a playable file of its own.">+</button>
+        title="Add to this project: more venues (halls exported from a headset standing in them), or more maps to place in the same venues.">+</button>
       <button class="btn ghost sq" id="b-layer-del"
         title="Take whatever the list is showing out of this project — the venue on screen, or the map itself. Both ask first.">&minus;</button>
     </div>
@@ -1630,6 +1634,7 @@ html.mobile #app{display:none}
 <input type="file" id="prefabpick" accept=".opsprefab,.json,application/json" style="display:none">
 <input type="file" id="primarypick" style="display:none">
 <input type="file" id="venuepick" multiple style="display:none">
+<input type="file" id="designpick" multiple style="display:none">
 <input type="file" id="projectpick" accept=".opsproject" style="display:none">
 <input type="file" id="scenariopick" accept=".json,application/json" style="display:none">
 <input type="file" id="logopick" accept="image/*" style="display:none">

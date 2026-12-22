@@ -190,9 +190,10 @@ export function linkManifest(version) {
     name: 'opsforge',
     display_name: 'OpsForge',
     version,
-    description: 'Edit the Spatial Ops map open in the OpsForge editor, in your browser, by asking Claude.',
+    description: 'Edit the Spatial Ops map, scenario and themes open in the OpsForge editor, in your browser, by asking Claude.',
     long_description: 'Links Claude to the OpsForge map editor open in your browser. Open the editor, '
-      + 'choose "Claude Desktop (subscription)" in its AI panel and press Link; then ask Claude, in a normal chat, to build or change the map. '
+      + 'choose "Claude Desktop (subscription)" in its AI panel and press Link; then ask Claude, in a normal chat, to build or change the map, '
+      + 'or to write a scenario or a theme, which opens in the studio and is checked the way the Manager checks it. '
       + 'Every change appears in the editor as it is made and is one Undo there. Nothing leaves your computer: '
       + 'the editor tab and this extension talk over 127.0.0.1 only.',
     author: { name: 'OpsForge' },

@@ -21,7 +21,7 @@ export const ORDER = [
   'unity.js', 'align.js', 'rules.js', 'format.js', 'publish.js', 'zip.js', 'wordmark.js', 'modio.js', 'packs.js', 'catalog.js',
   'looks.js', 'gametypes.js', 'themeschema.js', 'themesdf.js', 'themecheck.js', 'themewords.js', 'themestarters.js',
   'scenarioschema.js', 'scenariocheck.js', 'scenario.js', 'scenarioengine.js', 'scenariowords.js', 'skin.js', 'prefablib.js',
-  'ai.js', 'link.js', 'assistant.js', 'library.js',
+  'aiscenario.js', 'ai.js', 'link.js', 'assistant.js', 'library.js',
   'placeholders.js', 'project.js', 'checkpoints.js', 'gizmo.js', 'scene.js',
   'vfx.js', 'themestage.js', 'themeui.js', 'playtest.js', 'scenariobuilder.js',
   'scenarioui.js', 'studio.js', 'skinui.js', 'app.js',
@@ -92,13 +92,18 @@ function stampBuild(src) {
 }
 
 /**
- * The OpsForge link as one file: src/ai.js and what it imports, then
+ * The OpsForge link as one file: src/ai.js, src/aiscenario.js and what they import, then
  * tools/opsforge-link.mjs, flattened the same way as the editor. The people who
  * run it have the file and not this repository, so nothing may be left for it
  * to import. The modules are the headless ones — a three.js import here would
  * be a bug in the module, not something to hoist.
  */
-export const LINK_ORDER = ['unity.js', 'rules.js', 'format.js', 'packs.js', 'catalog.js', 'looks.js', 'gametypes.js', 'ai.js'];
+export const LINK_ORDER = [
+  'unity.js', 'rules.js', 'format.js', 'packs.js', 'catalog.js', 'looks.js', 'gametypes.js', 'ai.js',
+  // The scenario and theme guides and checks (aiscenario.js), and what they read.
+  'themeschema.js', 'themesdf.js', 'themecheck.js', 'themewords.js', 'themestarters.js',
+  'scenarioschema.js', 'scenariocheck.js', 'scenario.js', 'scenariowords.js', 'aiscenario.js',
+];
 
 export function buildLink() {
   const hoisted = [];

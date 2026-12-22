@@ -39,8 +39,12 @@
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { AI_TOOLS, AI_MUTATING_TOOLS, aiIndex, aiIndexText } from '../src/ai.js';
+import {
+  AISC_TOOLS, AISC_TOOL_NAMES, AISC_MUTATING_TOOLS, AISC_LOCAL_TOOLS, AISC_INTRO, applyScenarioTool,
+  aiscScenarioGuide, aiscThemeGuide,
+} from '../src/aiscenario.js';
 
-const LINK_VERSION = '1.1.0';
+const LINK_VERSION = '1.2.0';
 const LINK_PROTOCOL = 1;
 const LINK_EDITOR_URL = 'https://opsforge.roricktech.com';
 const LINK_PORT = Number(process.env.OPSFORGE_LINK_PORT) || 47615;   // LINK_PORT in src/link.js
@@ -356,12 +360,27 @@ const LINK_TOOLS = [
     input_schema: { type: 'object', properties: {} },
   },
 ];
-const LINK_ALL_TOOLS = [...LINK_TOOLS, ...AI_TOOLS];
+const LINK_ALL_TOOLS = [...LINK_TOOLS, ...AI_TOOLS, ...AISC_TOOLS];
 
 async function callLinkTool(name, input, { local = false } = {}) {
   if (name === 'get_editor_guide') return { ok: true, result: { text: aiIndexText() } };
+  // The scenario and theme guides, and a theme's check, need no editor.
+  if (AISC_LOCAL_TOOLS.has(name)) return applyScenarioTool(null, name, input);
   // A copy that does not hold the port asks the one that does.
-  if (!local && linkRole === 'relay') return relayCall(name, input);
+  if (!local && linkRole === 'relay') {
+    const r = await relayCall(name, input);
+    if (AISC_TOOL_NAMES.has(name) && !r.ok && /^Unknown tool/.test(r.result?.error || '')) {
+      return { ok: false, result: { error: 'The copy of the OpsForge link holding the connection is an older version without the scenario tools. Ask the person to quit and reopen Claude Desktop.' } };
+    }
+    return r;
+  }
+  // A scenario given in full is checked here when no tab is linked; the tab
+  // adds whether the open map can play it.
+  if (name === 'check_scenario' && !tabAlive() && input?.scenario !== undefined) {
+    const r = applyScenarioTool(null, name, input);
+    if (r.ok) r.result.note = 'The editor is not linked, so this map\'s fit was not checked.';
+    return r;
+  }
   if (name === 'get_link_status') {
     return {
       ok: true,
@@ -370,7 +389,7 @@ async function callLinkTool(name, input, { local = false } = {}) {
         : { linked: false, ...notLinked().result },
     };
   }
-  if (!AI_TOOLS.some((t) => t.name === name)) return { ok: false, result: { error: `Unknown tool ${name}.` } };
+  if (!AI_TOOLS.some((t) => t.name === name) && !AISC_TOOL_NAMES.has(name)) return { ok: false, result: { error: `Unknown tool ${name}.` } };
   return forward(name, input && typeof input === 'object' ? input : {});
 }
 
@@ -381,12 +400,15 @@ const mcpError = (id, code, message) => mcpSend({ jsonrpc: '2.0', id, error: { c
 const LINK_RESOURCES = [
   { uri: 'opsforge://guide', name: 'OpsForge guide', description: 'Rules, coordinates, the whole catalog and every rule setting.', mimeType: 'text/markdown' },
   { uri: 'opsforge://index.json', name: 'OpsForge index (JSON)', description: 'The same facts as data.', mimeType: 'application/json' },
+  { uri: 'opsforge://scenario-guide', name: 'Scenario guide', description: 'Every part of a Spatial Ops 1.7 scenario, its settings and examples.', mimeType: 'text/markdown' },
+  { uri: 'opsforge://theme-guide', name: 'Theme guide', description: 'Every part of a theme: effects, layers, templates, shapes, surfaces, examples.', mimeType: 'text/markdown' },
 ];
 
 const LINK_INSTRUCTIONS = `You are editing a Spatial Ops map that is open in the OpsForge editor in the person's web browser. `
   + `Every tool call is carried out in that tab as if the person had done it: they see each change as it lands, `
   + `and each call is one step they can undo. There is no file to open or save here — the map is whatever the editor has open, `
   + `and the person exports it from the editor when they are happy. Prefabs you make are downloaded by their browser. `
+  + `Scenarios and themes are edited the same way, in the editor's studio, where the person sees them step by step. `
   + `If a tool says the editor is not linked, tell the person how to link it rather than retrying.\n\n`;
 
 async function handleMcp(msg) {
@@ -400,7 +422,7 @@ async function handleMcp(msg) {
         protocolVersion: LINK_SUPPORTED_VERSIONS.includes(asked) ? asked : LINK_SUPPORTED_VERSIONS[0],
         capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
         serverInfo: { name: 'opsforge', title: 'OpsForge — Spatial Ops map editor', version: LINK_VERSION },
-        instructions: LINK_INSTRUCTIONS + aiIndexText(),
+        instructions: LINK_INSTRUCTIONS + aiIndexText() + AISC_INTRO,
       });
     }
     case 'ping':
@@ -412,7 +434,7 @@ async function handleMcp(msg) {
           description: t.description,
           inputSchema: t.input_schema,
           annotations: {
-            readOnlyHint: !(AI_MUTATING_TOOLS.has(t.name) || t.name === 'make_prefab'),
+            readOnlyHint: !(AI_MUTATING_TOOLS.has(t.name) || AISC_MUTATING_TOOLS.has(t.name) || t.name === 'make_prefab'),
             destructiveHint: ['delete_objects', 'remove_rule_set'].includes(t.name),
             openWorldHint: false,
           },
@@ -434,6 +456,8 @@ async function handleMcp(msg) {
       const uri = params?.uri;
       if (uri === 'opsforge://guide') return mcpReply(id, { contents: [{ uri, mimeType: 'text/markdown', text: aiIndexText() }] });
       if (uri === 'opsforge://index.json') return mcpReply(id, { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(aiIndex(), null, 1) }] });
+      if (uri === 'opsforge://scenario-guide') return mcpReply(id, { contents: [{ uri, mimeType: 'text/markdown', text: aiscScenarioGuide() }] });
+      if (uri === 'opsforge://theme-guide') return mcpReply(id, { contents: [{ uri, mimeType: 'text/markdown', text: aiscThemeGuide() }] });
       return mcpError(id, -32002, `Resource not found: ${uri}`);
     }
     case 'prompts/list':
