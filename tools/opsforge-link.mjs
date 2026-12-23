@@ -44,7 +44,7 @@ import {
   aiscScenarioGuide, aiscThemeGuide,
 } from '../src/aiscenario.js';
 
-const LINK_VERSION = '1.2.0';
+const LINK_VERSION = '1.2.1';
 const LINK_PROTOCOL = 1;
 const LINK_EDITOR_URL = 'https://opsforge.roricktech.com';
 const LINK_PORT = Number(process.env.OPSFORGE_LINK_PORT) || 47615;   // LINK_PORT in src/link.js
