@@ -501,8 +501,8 @@ a map, so they have a tab of their own.
     comes back.
   - **Manager** (About → More settings) picks the build the file is for.
     Themes, the damage boxes' warning sound and the newest trigger events need
-    Manager 1.7.22015; written for 1.7.21842, anything it would refuse is an
-    error. Publishing a scenario
+    Manager 1.7.22015 or 1.7.22058 (the two read the same files); written for
+    1.7.21842, anything it would refuse is an error. Publishing a scenario
     with a theme also tags it `VFX Themes`, so people looking for themes find it.
 - **Player skins.** A skin is the character model other players see you as.
   The Manager makes one from an FBX, writing the model and the humanoid rig the

@@ -107,7 +107,7 @@ export const SW_RULE = {
   GameDuration: { step: 'match', label: 'Match length', lobby: 'Game Duration', clock: true, help: 'The match ends when the clock runs out.' },
   ScoreObjective: { step: 'match', label: 'Points to win', lobby: 'Score Objective', help: 'The match ends as soon as someone has this many.', teamHelp: 'The match ends as soon as a team has this many.' },
   FlagObjective: { step: 'match', label: 'Captures to win', lobby: 'Flags Objective', help: 'The match ends as soon as a team has captured this many flags.' },
-  FlagRespawn: { step: 'match', label: 'Flags come back after a capture', lobby: 'Flag Respawn', help: 'Off: each flag can be captured once, and the match ends when all are taken.' },
+  FlagRespawn: { step: 'match', label: 'Flags come back after a capture', lobby: 'Flag Respawn', help: 'Off: a captured flag is gone for the rest of the match, so each can be captured once, and the last capture ends the match unless only your events end it. A new round does not bring flags back.' },
   DominationObjective: { step: 'match', label: 'Points to win', lobby: 'Domination Objective', help: 'Held capture zones earn the points; the match ends as soon as a team has this many.' },
   LifeMode: { step: 'match', label: 'Lives', lobby: 'Life Mode',
     options: { IndividualLives: 'Each player has their own', TeamLives: 'The team shares them', Permadeath: 'One life each', Unlimited: 'Unlimited' } },

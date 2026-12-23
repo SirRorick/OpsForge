@@ -14,6 +14,7 @@
 //   open(text, { fileName, replace })   open it in the studio, or replace the open one
 //   mapObjects()              -> [{ type, props }] of the map that is open
 //   manager()                 -> 22015 | 21842, the Manager build it is checked for
+//                                (22015 also stands for 1.7.22058, which reads the same files)
 //
 // With no studio (the link with no tab), the guides and the checks still work;
 // what changes a scenario says it needs the editor.
@@ -214,7 +215,8 @@ the open map can play, and whether every label the scenario needs is on it.
 \`{}\` is a section that changes nothing but makes the scenario for that mode.
 
 ## Manager builds
-The check defaults to Manager 1.7.${SCN_MANAGER_LATEST}. ${Object.entries(SCN_MANAGERS).map(([k, v]) => `${k}: ${v.label}`).join('; ')}.
+The check defaults to the newest, \`manager: ${SCN_MANAGER_LATEST}\`. ${Object.entries(SCN_MANAGERS).map(([k, v]) => `${k}: ${v.label}`).join('; ')}.
+1.7.22058 reads exactly the files 1.7.22015 reads, so both are \`manager: ${SCN_MANAGER_LATEST}\`.
 1.7.21842 refuses ${SCN_NEW_TOP_KEYS.map(aiscJson).join(', ')} at the top, \`theme\` on a scope,
 \`during\` on a trigger, and the events and actions marked "1.7.22015" below.
 Pass \`manager: 21842\` to check_scenario when the person runs that build.
@@ -362,14 +364,23 @@ const AISC_SCENARIO_SCORING = () => `# Scoring, rounds and the winner (in a sect
 A scoring block must set something.
 
 ## "rounds" (Team Deathmatch, Capture The Flag, Domination)
-- \`count\`: 1–20 rounds, splitting the match clock into that many equal rounds.
+- \`count\`: 1–20 rounds. When no trigger has an \`endRound\` action, it splits the match clock into that many
+  equal rounds. When one does, even one that never runs, the clock is not split and \`count\` is only the total
+  the score table shows; reaching it ends nothing.
 - \`standing\`: up to 3 of ${SCN_STANDINGS.map((s) => `"${s}" (${SW_STANDING[s].toLowerCase()})`).join(', ')}, the order teams are ranked by over the rounds.
 Without \`count\`, some event must run \`endRound\`, or no round would ever end. \`endRound\` anywhere needs a
 \`rounds\` block in every section.
+Rounds raise the mode's points to win (\`ScoreObjective\` 300000, \`FlagObjective\` 10000, \`DominationObjective\`
+100000) unless the section sets them, and reaching the target still ends the match. So does the last capture in
+Capture The Flag with \`FlagRespawn\` false, mid-round too. Nothing is reset between rounds: scores carry on, and
+flags captured with \`FlagRespawn\` false stay captured. Rounds that events end should set \`overrideMatchEnd\`
+true and give the match an \`endMatch\`, so nothing else ends it partway through a round.
 
 ## "overrideMatchEnd": true
-Only the scenario's events end the match (\`endMatch\`). The score targets then end nothing, and the clock
-keeps counting: give the match an ending, such as \`MatchTimeChanged\` with \`timeRemaining\` <= 0 → \`endMatch\`.
+Only the scenario's events end the match (\`endMatch\`). None of the mode's own endings apply: the clock running
+out, the points to win, a team wiped out under permadeath, Survival's lives running out, or the last capture in
+Capture The Flag with \`FlagRespawn\` false. The clock keeps counting: give the match an ending, such as
+\`MatchTimeChanged\` with \`timeRemaining\` <= 0 → \`endMatch\`.
 
 ## "winConditions" (not Free For All)
 Who wins when the match ends. One condition, or a group \`{ "all": [...] }\` / \`{ "any": [...] }\` (nestable):
@@ -814,7 +825,7 @@ function aiscCheckOut(text, studio, manager) {
   const m = SCN_MANAGERS[manager] ? Number(manager) : (studio?.manager?.() || SCN_MANAGER_LATEST);
   const r = validateScenario(text, { manager: m });
   const out = {
-    manager: `1.7.${m}`,
+    manager: SCN_MANAGERS[m].builds ? SCN_MANAGERS[m].builds.join(' or ') : `1.7.${m}`,
     accepted: r.ok,
     error_count: r.errors.length,
     errors: r.errors.slice(0, AISC_MAX_LIST).map((e) => ({ path: e.path, message: e.message })),

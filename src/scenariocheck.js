@@ -77,8 +77,9 @@ function scvRelax(text) {
  *   { ok, data, errors: [{ step, path, message }], warnings: [{ path, message }], themes }
  * `ok` means no error. `data` is the parsed object, or null when it would not
  * parse. `themes` holds each theme's own check (themecheck.js), by name.
- * `manager` is the build the file is meant for: 22015 (the default, the
- * 2026-12-09 guide) or 21842, which refuses every key 22015 added.
+ * `manager` is the build the file is meant for: 22015 (the default, which
+ * is also 1.7.22058 and the 2026-12-17 guide: the two check alike) or 21842,
+ * which refuses every key 22015 added.
  * Never throws.
  */
 export function validateScenario(text, { manager = SCN_MANAGER_LATEST } = {}) {

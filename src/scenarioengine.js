@@ -1361,6 +1361,17 @@ export function createScenarioEngine({ scenario = null, mode = 'TeamDeathMatch',
       log('counter', `${what === 'flag' ? 'Flag captured' : 'Zone held'}: team ${team} +${points}.`, { quiet: what !== 'flag' });
       return true;
     },
+    /**
+     * Every flag captured with FlagRespawn off, where each flag is captured
+     * once: the game ends the match, mid-round too, unless the section has
+     * overrideMatchEnd.
+     */
+    allFlagsCaptured() {
+      if (mode !== 'CaptureTheFlag' || rule('FlagRespawn') !== false) return false;
+      if (st.playState !== 'LEVEL' || st.ending || section.overrideMatchEnd) return false;
+      endMatch('the last flag was captured');
+      return true;
+    },
     livesLeft: (c) => (rule('LifeMode') === 'TeamLives' ? st.lives.team : st.lives.perChar.get(c.id) ?? rule('PlayerMaxLives')),
     logLine: log,
   };

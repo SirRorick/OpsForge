@@ -1115,17 +1115,22 @@ export function createPlayTest(deps) {
         const where = f.carrier ? f.carrier.pos.clone().setY((f.carrier.fly || 0) + 2.1) : (f.at || f.home).clone().setY(1.4 + Math.sin(S.now * 2) * 0.05);
         f.marker.position.copy(where);
         f.marker.rotation.y += dt;
+        f.marker.visible = !f.gone;
         if (!level) { f.carrier = null; f.at = null; continue; }
-        if (f.at && S.now - f.droppedAt > PT_FLAG_RETURN && S.engine.rule('FlagRespawn') !== false) f.at = null;
+        // Flags that do not come back (FlagRespawn off): a captured one is gone for the match.
+        if (f.gone) continue;
+        if (f.at && S.now - f.droppedAt > PT_FLAG_RETURN) f.at = null;
         if (f.carrier) {
           const home = S.map.flags[f.carrier.team];
           const ownHome = home && !home.carrier && !home.at;
           if (home && ownHome && f.carrier.pos.distanceTo(home.home) < 1.2) {
             const c = f.carrier;
             f.carrier = null; f.at = null;
+            if (S.engine.rule('FlagRespawn') === false) f.gone = true;
             S.engine.raise('ObjectiveTaken', { player: c.c });
             S.engine.objective(c.c, c.team, 1, 'flag');
-            if (c === S.me) note('Flag captured.');
+            if (c === S.me) note(f.gone ? 'Flag captured. It does not come back this match.' : 'Flag captured.');
+            if (f.gone && Object.values(S.map.flags).every((x) => x.gone)) S.engine.allFlagsCaptured();
           }
           continue;
         }
@@ -1245,7 +1250,7 @@ export function createPlayTest(deps) {
       const theirs = S.map.flags[a.team === 1 ? 2 : 1];
       const mine = S.map.flags[a.team];
       for (const f of Object.values(S.map.flags)) if (f.carrier === a && mine) return mine.home;
-      if (theirs) return theirs.carrier ? theirs.carrier.pos : theirs.at || theirs.home;
+      if (theirs && !theirs.gone) return theirs.carrier ? theirs.carrier.pos : theirs.at || theirs.home;
     }
     if (S.engine.mode === 'Domination' && !a.npc && S.map.zones.length) {
       const open = S.map.zones.filter((z) => z.owner !== a.team);
@@ -1507,7 +1512,7 @@ export function createPlayTest(deps) {
   function backInLobby() {
     S.countFrom = 0;
     S.countStart = false;
-    for (const f of Object.values(S.map.flags)) { f.carrier = null; f.at = null; }
+    for (const f of Object.values(S.map.flags)) { f.carrier = null; f.at = null; f.gone = false; }
     for (const z of S.map.zones) { z.owner = 0; z.progress = 0; }
     for (const a of [...S.actors.values()]) if (!a.npc && !a.alive) respawn(a, { event: false });
     if (S.mapHidden) { S.mapHidden = false; for (const m of S.map.solids) if (!m.userData.ptBroken) m.visible = true; }

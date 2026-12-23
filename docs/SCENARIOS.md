@@ -12,12 +12,30 @@ load one.
 and installed with the Manager under
 `spatial-ops-manager_Data\StreamingAssets\Scenario\`. It lists everything a
 file may contain and every check the Manager runs, in order. OpsForge follows
-the copy updated 2026-12-09, which goes with Manager 1.7.22015. That build added
-themes (see [THEMES.md](THEMES.md)), the damage boxes' warning sound, `during`
-on a trigger, and three events: a crate destroyed, a penalty started and a
-penalty ended. Manager 1.7.21842 refuses all of these, so the editor has a
-**Manager** choice: pick the earlier build and anything it would refuse is
-reported as an error.
+the copy updated 2026-12-17, which goes with Manager 1.7.22058. That build
+reads exactly the files 1.7.22015 reads; its guide only says more about rounds
+and flags (below). 1.7.22015 added themes (see [THEMES.md](THEMES.md)), the
+damage boxes' warning sound, `during` on a trigger, and three events: a crate
+destroyed, a penalty started and a penalty ended. Manager 1.7.21842 refuses all
+of these, so the editor has a **Manager** choice: pick the earlier build and
+anything it would refuse is reported as an error.
+
+**Rounds and flags, as the guide of 2026-12-17 puts them:**
+
+- Rounds raise the mode's points to win to their highest unless the scenario
+  sets them, and reaching the target still ends the match.
+- A scenario with an event that ends a round does not split the clock, even if
+  that event never runs. The number of rounds is then only the total on the
+  score table.
+- Nothing is reset between rounds: the scores carry on.
+- With **Flags come back after a capture** off (`FlagRespawn`), a captured flag
+  is gone for the rest of the match, rounds included. The last capture ends the
+  match, mid-round too.
+- **Only when an event ends it** (`overrideMatchEnd`) turns off every one of the
+  mode's own endings, the last capture included. Rounds that events end are
+  best played that way, with an event that ends the match.
+
+The studio says each of these where it applies, and the play test plays them.
 
 ## In OpsForge: the studio
 

@@ -297,7 +297,7 @@ export function createScenarioBuilder(deps) {
     }
     let help = compact ? '' : swRuleHelp(id, mode, S());
     if (!compact && ['ScoreObjective', 'FlagObjective', 'DominationObjective'].includes(id) && S().rounds && !(id in rules())) {
-      help = 'Rounds are on, so this target is off (set to its highest) unless you set it here.';
+      help = 'Rounds are on, so this is raised to its highest unless you set it here. Reaching it still ends the match.';
     }
     row = sbRow(w.label, ruleControl(api, mode, id, { get, put, typed, redraw, quiet }), { help, idle, lobby: compact ? '' : w.lobby !== w.label ? w.lobby : '', state, className: compact ? 'compact' : '' });
     paint();
@@ -1009,6 +1009,7 @@ export function createScenarioBuilder(deps) {
     TeamDeathMatch: 'When the clock runs out, a team reaches the points to win, or a team with one life each is wiped out.',
     FreeForAll: 'When the clock runs out or someone reaches the points to win.',
     CaptureTheFlag: 'When the clock runs out or a team reaches the captures to win.',
+    CaptureTheFlagOnce: 'When the clock runs out, a team reaches the captures to win, or the last flag is captured (flags do not come back).',
     Domination: 'When the clock runs out or a team reaches the points to win.',
     Survival: 'When the clock runs out or the players run out of lives.',
   };
@@ -1124,7 +1125,7 @@ export function createScenarioBuilder(deps) {
       })));
       if (sbIsObj(r)) {
         body.append(sbRow('How many rounds', sbNum(r.count, { min: 1, max: 20, width: '80px', placeholder: ended ? 'not shown' : '' }, (v) => { sbPut(secOf(api, mode).rounds, 'count', v); api.commit(); }),
-          { help: ended ? 'Your events end each round, so this is only the "round 2 of 5" the score table shows.'
+          { help: ended ? 'An event ends the rounds, so the clock is not split, even if that event never runs: this is only the "round 2 of 5" the score table shows, and reaching it ends nothing.'
             : 'The match clock is split into this many equal rounds. A round goes to the team that scored more in it; level is nobody\'s.' }));
         if (r.count === undefined && !ended) body.append(note('Give a number of rounds, or write an event that ends a round ("End the round"): otherwise no round would ever end.', 'warn'));
         const stand = sbArr(r.standing).filter((x) => SW_STANDING[x]);
@@ -1145,7 +1146,13 @@ export function createScenarioBuilder(deps) {
             }, { blank: i === 0 ? 'Rounds won, then points (the usual)' : 'nothing else' }));
         }
         body.append(sbRow('Which team is ahead', rank, { help: 'The first decides; the next ones break a tie.' }));
-        body.append(note('Rounds switch off the points to win, so points never end the match early, unless you set that target in The match. To end a round on something, such as a team being wiped out, write an event that ends the round.', 'small'));
+        body.append(note('Rounds raise the points to win to their highest, unless you set them in The match, so points hardly ever end the match early; reaching them still would. Nothing is reset between rounds: the scores carry on. To end a round on something, such as a team being wiped out, write an event that ends the round.', 'small'));
+        if (mode === 'CaptureTheFlag' && S().rules?.FlagRespawn === false) {
+          body.append(note('Flags do not come back (The match), so a flag captured in one round stays captured in the next, and the last capture ends the match, mid-round too, unless only your events end it.', 'small'));
+        }
+        if (ended && S().overrideMatchEnd !== true) {
+          body.append(note('Your events end the rounds, so the clock or the points can still end the match partway through one. To stop that, choose "Only when an event ends it" below and add an ending.', 'small'));
+        }
       }
     }
 
@@ -1153,7 +1160,7 @@ export function createScenarioBuilder(deps) {
     body.append(sbEl('h4', {}, 'When the match ends'));
     const ownEnd = S().overrideMatchEnd === true;
     body.append(choice([
-      ['mode', 'The mode\'s own way', SB_OWN_END[mode]],
+      ['mode', 'The mode\'s own way', SB_OWN_END[mode === 'CaptureTheFlag' && S().rules?.FlagRespawn === false ? 'CaptureTheFlagOnce' : mode]],
       ['own', 'Only when an event ends it', 'None of those end the match any more: only an event below, or the person running the match.'],
     ], ownEnd ? 'own' : 'mode', (v) => {
       const s = secOf(api, mode);

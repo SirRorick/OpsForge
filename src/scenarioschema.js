@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // scenarioschema.js — what a Spatial Ops 1.7 scenario file may contain
 // ---------------------------------------------------------------------------
-// The scenario authoring guide for Manager 1.7 (updated 2026-12-09), as data:
+// The scenario authoring guide for Manager 1.7 (updated 2026-12-17), as data:
 // every key, word, range and table the validator in scenario.js checks and the
 // Scenario tab offers. Where the guide gives a section number it is noted, so a
 // later guide can be compared line for line. Change this file, not the forms.
@@ -26,8 +26,8 @@ export const SCN_TEAM_MODES = ['TeamDeathMatch', 'CaptureTheFlag', 'Domination']
 export const SCN_SEPARATORS = ['GameSeparator', 'ObjectivesSeparator', 'WeaponsSeparator'];
 
 // §3.1. `modes` is which sets carry the rule; bounds are what the importer
-// accepts in a scenario, per set. FlagRespawn is a 1.7 lobby rule the guide's
-// table predates; it is in the Capture The Flag rule set, so it is offered.
+// accepts in a scenario, per set. FlagRespawn joined the guide's table on
+// 2026-12-17, which makes 41 settable rules in Capture The Flag.
 const ALL = SCN_MODE_IDS;
 const TEAMS3 = SCN_TEAM_MODES;
 const W_RULE = ['Revolver', 'TommyGun', 'Shotgun', 'SniperRifle', 'Grenade', 'HealthKit', 'RiotShield', 'RPG', 'Flashbang'];
@@ -48,7 +48,7 @@ export const SCN_RULES = [
   { id: 'BarrierPenaltyTime', type: 'int', modes: ALL, def: 5, min: 0, max: 100, unit: 's' },
   { id: 'ScoreObjective', type: 'int', modes: ['FreeForAll', 'TeamDeathMatch'], def: 1500, min: 0, max: 300000 },
   { id: 'FlagObjective', type: 'int', modes: ['CaptureTheFlag'], def: 10, min: 1, max: 10000 },
-  { id: 'FlagRespawn', type: 'bool', modes: ['CaptureTheFlag'], def: true, note: 'new in 1.7; not in the guide\'s table' },
+  { id: 'FlagRespawn', type: 'bool', modes: ['CaptureTheFlag'], def: true },
   { id: 'ShowDistanceToObjective', type: 'bool', modes: ['CaptureTheFlag', 'Domination'], def: false },
   { id: 'DominationObjective', type: 'int', modes: ['Domination'], def: 100, min: 1, max: 100000 },
   { id: 'LifeMode', type: 'enum', modes: ['Survival'], def: 'IndividualLives', options: ['IndividualLives', 'TeamLives', 'Permadeath', 'Unlimited'] },
@@ -323,11 +323,13 @@ export const SCN_TOP_KEYS = ['version', 'id', 'name', 'author', 'description', '
 export const SCN_MAP_OBJECT_KEYS = ['label', 'sound'];
 export const SCN_SKIN_THEME_KEYS = ['skin', 'theme'];
 
-// The two Manager builds a file can be written for. The earlier one (1.7.21842,
-// the 2026-11-26 guide) refuses every key the later one added, so a file that
-// must load there leaves them out.
+// The two kinds of file a Manager reads, keyed by the first build that reads
+// each. 1.7.22058 (2026-12-23) reads exactly what 1.7.22015 reads, and its guide
+// (2026-12-17) only says more about rounds and flags, so both are 22015 here.
+// The earlier one (1.7.21842, the 2026-11-26 guide) refuses every key 22015
+// added, so a file that must load there leaves them out.
 export const SCN_MANAGERS = {
-  22015: { label: 'Manager 1.7.22015 (guide of 2026-12-09)', guide: '2026-12-09' },
+  22015: { label: 'Manager 1.7.22058 or 1.7.22015 (guide of 2026-12-17)', guide: '2026-12-17', builds: ['1.7.22058', '1.7.22015'] },
   21842: { label: 'Manager 1.7.21842 (guide of 2026-11-26)', guide: '2026-11-26' },
 };
 export const SCN_MANAGER_LATEST = 22015;

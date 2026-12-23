@@ -5,8 +5,8 @@ and impact of every shot, body hits, explosions, the rocket's trail and
 ignition) and the look of the guns, the gear, the pickup holograms and the
 kill confirm. It changes looks only: no sounds, pictures, text or lights, and
 nothing about how the game plays. A theme lives inside a scenario file, under
-a name, and a scenario says who wears which. It needs **Manager 1.7.22015**;
-an earlier Manager refuses the file.
+a name, and a scenario says who wears which. It needs **Manager 1.7.22015** or
+later (1.7.22058 reads the same files); an earlier Manager refuses the file.
 
 **The reference is the Manager's own theme authoring guide**, published at
 <https://manager.spatialops.com/help/scenario-guide/1.7/theme-authoring-guide.md>
